@@ -38,6 +38,7 @@ final class EmulatorSession {
     var topHeight: Int = 224
     var bottomScreenKind: EBBottomScreenKind = .companion
     var isFieldIdle = false
+    var walkTarget: CGPoint? = nil
 
     /// Saved input preference — defaults to 100% Touch Screen mode (zero fake controllers).
     var controlMode: ControlMode {
@@ -51,6 +52,13 @@ final class EmulatorSession {
     var fillBottomScreen: Bool {
         didSet {
             UserDefaults.standard.set(fillBottomScreen, forKey: "EarthboundFillBottom")
+        }
+    }
+
+    /// Subtle bottom-left thumb glide zone on the bottom companion screen (auto-hides in battles/menus/keyboard).
+    var showBottomLeftZone: Bool {
+        didSet {
+            UserDefaults.standard.set(showBottomLeftZone, forKey: "EarthboundBottomLeftZone")
         }
     }
 
@@ -98,6 +106,11 @@ final class EmulatorSession {
             self.fillBottomScreen = UserDefaults.standard.bool(forKey: "EarthboundFillBottom")
         } else {
             self.fillBottomScreen = true
+        }
+        if UserDefaults.standard.object(forKey: "EarthboundBottomLeftZone") != nil {
+            self.showBottomLeftZone = UserDefaults.standard.bool(forKey: "EarthboundBottomLeftZone")
+        } else {
+            self.showBottomLeftZone = true
         }
         self.audio = AudioPlayer(bridge: bridge)
         self.retroAchievements = RetroAchievementsClient(bridge: bridge)
@@ -339,6 +352,12 @@ final class EmulatorSession {
         let idle = bridge.isFieldIdle
         if idle != isFieldIdle {
             isFieldIdle = idle
+        }
+        let nextTarget: CGPoint? = bridge.hasWalkTarget
+            ? CGPoint(x: bridge.walkTargetNormX, y: bridge.walkTargetNormY)
+            : nil
+        if nextTarget != walkTarget {
+            walkTarget = nextTarget
         }
 
         updateIdleCare()

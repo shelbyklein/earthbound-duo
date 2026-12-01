@@ -39,10 +39,10 @@ struct RootView: View {
                     RomPickerView(session: session, compact: isCover || size.width < 460)
                         .padding(.top, topInset)
                 } else if isUnfoldedInner && !isLandscape {
-                    // iPhone Duo Unfolded Portrait / Clamshell — Nintendo DS layout!
+                    // iPhone Duo Unfolded Portrait / Clamshell — Nintendo DS layout
                     unfoldedPortraitLayout(size: size, topInset: topInset)
                 } else if isUnfoldedInner && isLandscape {
-                    // iPhone Duo Unfolded Landscape — side-by-side book layout!
+                    // iPhone Duo Unfolded Landscape — side-by-side book layout
                     unfoldedLandscapeLayout(size: size, topInset: topInset)
                 } else if isLandscape {
                     // Cover screen or slab iPhone in landscape
@@ -111,36 +111,42 @@ struct RootView: View {
         }
     }
 
-    // MARK: - Unfolded Duo Portrait / Clamshell (Maximum Bottom Screen)
+    /// True when the dedicated bottom 1/3 touch control deck should be reserved below the companion.
+    private var showBottomTouchDeck: Bool {
+        session.directTouchEnabled && !session.gamepad.hasPhysicalController
+    }
+
+    // MARK: - Unfolded Duo Portrait / Clamshell
 
     @ViewBuilder
     private func unfoldedPortraitLayout(size: CGSize, topInset: CGFloat) -> some View {
-        let stripH: CGFloat = session.directTouchEnabled ? 30 : 24
         let halfH = size.height * 0.5
-        // Exact natural height of the 16:9 (or 4:3) game screen at full display width.
+        let stripH: CGFloat = showBottomTouchDeck ? 0 : 24
         let naturalTopH = min(halfH - stripH, size.width / session.topAspectRatio)
 
         if session.hinge.isClamshell {
-            // Partially folded DS clamshell: keep top screen + action strip cleanly above the crease,
-            // and dedicate 100% of the entire lower half below the crease to the bottom screen!
+            // Partially folded DS clamshell: top screen cleanly above the crease,
+            // lower half split cleanly into upper 2/3 companion + reserved lower 1/3 touch deck!
             VStack(spacing: 0) {
                 VStack(spacing: 0) {
                     topScreenContainer
                         .padding(.top, topInset)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    hingeControlStrip(compact: false)
-                        .frame(width: size.width, height: stripH)
+                    if stripH > 0 {
+                        hingeControlStrip(compact: false)
+                            .frame(width: size.width, height: stripH)
+                    }
                 }
                 .frame(width: size.width, height: halfH)
                 .background(Color.black)
 
-                bottomPaneContainer(size: CGSize(width: size.width, height: size.height - halfH))
+                bottomPaneContainer(size: CGSize(width: size.width, height: size.height - halfH), compact: false)
             }
         } else {
-            // Flat open portrait: no dead black bars under the 16:9 top screen — the bottom screen
-            // expands right up under the thin action strip to fill the entire remaining display!
+            // Flat open portrait: top 16:9 game uses exact height; everything below goes to
+            // upper 2/3 unobstructed companion + reserved bottom 1/3 touch deck!
             let topRegionH = naturalTopH + topInset
-            let bottomRegionH = max(200, size.height - topRegionH - stripH)
+            let bottomRegionH = max(240, size.height - topRegionH - stripH)
 
             VStack(spacing: 0) {
                 topScreenContainer
@@ -148,52 +154,85 @@ struct RootView: View {
                     .frame(width: size.width, height: topRegionH)
                     .background(Color.black)
 
-                hingeControlStrip(compact: false)
-                    .frame(width: size.width, height: stripH)
+                if stripH > 0 {
+                    hingeControlStrip(compact: false)
+                        .frame(width: size.width, height: stripH)
+                }
 
-                bottomPaneContainer(size: CGSize(width: size.width, height: bottomRegionH))
+                bottomPaneContainer(size: CGSize(width: size.width, height: bottomRegionH), compact: false)
             }
         }
     }
 
     @ViewBuilder
-    private func bottomPaneContainer(size: CGSize) -> some View {
-        ZStack {
-            Color(red: 0.05, green: 0.05, blue: 0.08)
+    private func bottomPaneContainer(size: CGSize, compact: Bool) -> some View {
+        if showBottomTouchDeck {
+            let deckH = round(size.height / 3.0)
+            let compH = max(120, size.height - deckH)
 
-            if session.showTouchPad {
-                let flankW = max(116, min(142, size.width * 0.20))
-                HStack(spacing: 4) {
-                    leftFlankControls(width: flankW)
+            VStack(spacing: 0) {
+                ZStack {
+                    Color(red: 0.05, green: 0.05, blue: 0.08)
                     bottomScreenView(allowFill: session.fillBottomScreen)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    rightFlankControls(width: flankW)
                 }
-                .padding(.horizontal, 6)
-                .padding(.vertical, 4)
-            } else {
-                bottomScreenView(allowFill: session.fillBottomScreen)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(width: size.width, height: compH)
+
+                TouchControlDeck(
+                    compact: compact,
+                    onHoldButton: { btn, down in
+                        session.gamepad.setButton(btn, down: down)
+                    },
+                    onPulseButton: { btn in
+                        session.gamepad.pulseButton(btn)
+                    },
+                    onOpenMenu: {
+                        session.presentQuickMenu = true
+                    }
+                )
+                .frame(width: size.width, height: deckH)
             }
+            .frame(width: size.width, height: size.height)
+        } else {
+            ZStack {
+                Color(red: 0.05, green: 0.05, blue: 0.08)
+
+                if session.showTouchPad {
+                    let flankW = max(116, min(142, size.width * 0.20))
+                    HStack(spacing: 4) {
+                        leftFlankControls(width: flankW)
+                        bottomScreenView(allowFill: session.fillBottomScreen)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        rightFlankControls(width: flankW)
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
+                } else {
+                    bottomScreenView(allowFill: session.fillBottomScreen)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .frame(width: size.width, height: size.height)
         }
-        .frame(width: size.width, height: size.height)
     }
 
-    // MARK: - Unfolded Duo Landscape (50/50 Book Split — Huge Full-Height Bottom Screen)
+    // MARK: - Unfolded Duo Landscape (50/50 Book Split — Right Half = 2/3 Companion + 1/3 Touch Deck)
 
     @ViewBuilder
     private func unfoldedLandscapeLayout(size: CGSize, topInset: CGFloat) -> some View {
-        let stripH: CGFloat = session.directTouchEnabled ? 30 : 24
         let leftW = size.width * 0.5
         let rightW = size.width - leftW
 
         HStack(spacing: 0) {
-            // Left half: Top game screen + slim action strip (+ optional Touch Pad strip)
+            // Left half: Top game screen (+ optional Touch Pad strip if selected)
             VStack(spacing: 0) {
-                hingeControlStrip(compact: false)
-                    .padding(.top, topInset)
-                    .frame(height: stripH + topInset)
+                if !showBottomTouchDeck {
+                    hingeControlStrip(compact: false)
+                        .padding(.top, topInset)
+                        .frame(height: 24 + topInset)
+                }
                 topScreenContainer
+                    .padding(.top, showBottomTouchDeck ? topInset : 0)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 if session.showTouchPad {
                     compactBottomGamepadRow(height: 150)
@@ -208,34 +247,84 @@ struct RootView: View {
                 .fill(Color.white.opacity(0.08))
                 .frame(width: 1)
 
-            // Right half: Full-bleed bottom touch companion
-            ZStack {
-                Color(red: 0.05, green: 0.05, blue: 0.08)
-                bottomScreenView(allowFill: false)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Right half: Upper 2/3 unobstructed Companion + Reserved Bottom 1/3 Touch Control Deck
+            if showBottomTouchDeck {
+                let deckH = round(size.height / 3.0)
+                let compH = max(120, size.height - deckH)
+
+                VStack(spacing: 0) {
+                    ZStack {
+                        Color(red: 0.05, green: 0.05, blue: 0.08)
+                        bottomScreenView(allowFill: session.fillBottomScreen)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .frame(width: rightW - 1, height: compH)
+
+                    TouchControlDeck(
+                        compact: true,
+                        onHoldButton: { btn, down in
+                            session.gamepad.setButton(btn, down: down)
+                        },
+                        onPulseButton: { btn in
+                            session.gamepad.pulseButton(btn)
+                        },
+                        onOpenMenu: {
+                            session.presentQuickMenu = true
+                        }
+                    )
+                    .frame(width: rightW - 1, height: deckH)
+                }
+                .frame(width: rightW - 1, height: size.height)
+            } else {
+                ZStack {
+                    Color(red: 0.05, green: 0.05, blue: 0.08)
+                    bottomScreenView(allowFill: false)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .frame(width: rightW - 1, height: size.height)
             }
-            .frame(width: rightW - 1, height: size.height)
         }
     }
 
-    // MARK: - Cover Screen / Slab iPhone (Portrait — Full-Width Edge-to-Edge Bottom Screen)
+    // MARK: - Cover Screen / Slab iPhone (Portrait)
 
     @ViewBuilder
     private func compactPortraitLayout(size: CGSize, topInset: CGFloat) -> some View {
-        let stripH: CGFloat = 30
-        let naturalTopH = min(size.height * 0.40, size.width / session.topAspectRatio)
+        let naturalTopH = min(size.height * 0.38, size.width / session.topAspectRatio)
+        let topRegionH = naturalTopH + topInset
 
         VStack(spacing: 0) {
-            // Top 16:9 game screen right at top (below status/camera safe inset)
+            // Top 16:9 game screen
             topScreenContainer
                 .padding(.top, topInset)
-                .frame(width: size.width, height: naturalTopH + topInset)
+                .frame(width: size.width, height: topRegionH)
                 .background(Color.black)
 
-            // Slim action bar right between the two screens
-            if session.directTouchEnabled {
-                hingeControlStrip(compact: true)
-                    .frame(width: size.width, height: stripH)
+            if showBottomTouchDeck {
+                let remainingH = max(200, size.height - topRegionH)
+                let deckH = round(remainingH / 3.0)
+                let compH = max(120, remainingH - deckH)
+
+                ZStack {
+                    Color(red: 0.05, green: 0.05, blue: 0.08)
+                    bottomScreenView(allowFill: session.fillBottomScreen)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .frame(width: size.width, height: compH)
+
+                TouchControlDeck(
+                    compact: true,
+                    onHoldButton: { btn, down in
+                        session.gamepad.setButton(btn, down: down)
+                    },
+                    onPulseButton: { btn in
+                        session.gamepad.pulseButton(btn)
+                    },
+                    onOpenMenu: {
+                        session.presentQuickMenu = true
+                    }
+                )
+                .frame(width: size.width, height: deckH)
             } else {
                 HStack(spacing: 8) {
                     if session.showTouchPad {
@@ -265,31 +354,29 @@ struct RootView: View {
                     menuButton
                 }
                 .padding(.horizontal, 10)
-                .frame(width: size.width, height: stripH)
+                .frame(width: size.width, height: 28)
                 .background(Color(red: 0.07, green: 0.07, blue: 0.10))
-            }
 
-            if coverFocusCompanion || !session.showTouchPad {
-                // Full edge-to-edge bottom companion taking every remaining pixel!
-                ZStack {
-                    Color(red: 0.05, green: 0.05, blue: 0.08)
-                    bottomScreenView(allowFill: session.fillBottomScreen)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                // Companion + classic touch gamepad
-                ZStack {
-                    Color(red: 0.05, green: 0.05, blue: 0.08)
-                    bottomScreenView(allowFill: session.fillBottomScreen)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if coverFocusCompanion || !session.showTouchPad {
+                    ZStack {
+                        Color(red: 0.05, green: 0.05, blue: 0.08)
+                        bottomScreenView(allowFill: session.fillBottomScreen)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ZStack {
+                        Color(red: 0.05, green: 0.05, blue: 0.08)
+                        bottomScreenView(allowFill: session.fillBottomScreen)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                compactBottomGamepadRow(height: min(172, size.height * 0.27))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .background(Color(red: 0.07, green: 0.07, blue: 0.11))
+                    compactBottomGamepadRow(height: min(172, size.height * 0.27))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(Color(red: 0.07, green: 0.07, blue: 0.11))
+                }
             }
         }
     }
@@ -298,30 +385,56 @@ struct RootView: View {
 
     @ViewBuilder
     private func compactLandscapeLayout(size: CGSize) -> some View {
+        let leftW = size.width * 0.54
+        let rightW = size.width - leftW
+
         HStack(spacing: 0) {
-            VStack(spacing: 0) {
-                if session.directTouchEnabled {
-                    hingeControlStrip(compact: true)
-                        .frame(height: 28)
-                }
-                ZStack(alignment: .topLeading) {
-                    topScreenContainer
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    if !session.directTouchEnabled {
-                        menuButton
-                            .padding(8)
-                    }
+            ZStack(alignment: .topLeading) {
+                topScreenContainer
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if !showBottomTouchDeck {
+                    menuButton
+                        .padding(8)
                 }
             }
-            .frame(width: size.width * 0.54)
+            .frame(width: leftW)
             .background(Color.black)
 
-            ZStack {
-                Color(red: 0.05, green: 0.05, blue: 0.08)
-                bottomScreenView(allowFill: session.fillBottomScreen)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if showBottomTouchDeck {
+                let deckH = round(size.height / 3.0)
+                let compH = max(100, size.height - deckH)
+
+                VStack(spacing: 0) {
+                    ZStack {
+                        Color(red: 0.05, green: 0.05, blue: 0.08)
+                        bottomScreenView(allowFill: session.fillBottomScreen)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .frame(width: rightW, height: compH)
+
+                    TouchControlDeck(
+                        compact: true,
+                        onHoldButton: { btn, down in
+                            session.gamepad.setButton(btn, down: down)
+                        },
+                        onPulseButton: { btn in
+                            session.gamepad.pulseButton(btn)
+                        },
+                        onOpenMenu: {
+                            session.presentQuickMenu = true
+                        }
+                    )
+                    .frame(width: rightW, height: deckH)
+                }
+                .frame(width: rightW, height: size.height)
+            } else {
+                ZStack {
+                    Color(red: 0.05, green: 0.05, blue: 0.08)
+                    bottomScreenView(allowFill: session.fillBottomScreen)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .frame(width: rightW, height: size.height)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -331,17 +444,21 @@ struct RootView: View {
         ZStack {
             Color.black
             topScreenView
-            if session.directTouchEnabled {
-                DirectTouchSurface(
-                    isFieldIdle: session.isFieldIdle,
-                    onHoldButton: { btn, down in
-                        session.gamepad.setButton(btn, down: down)
-                    },
-                    onPulseButton: { btn in
-                        session.gamepad.pulseButton(btn)
+                .overlay {
+                    if session.directTouchEnabled {
+                        DirectTouchSurface(
+                            bridge: session.bridge,
+                            isFieldIdle: session.isFieldIdle,
+                            walkTarget: session.walkTarget,
+                            onPulseButton: { btn in
+                                session.gamepad.pulseButton(btn)
+                            },
+                            onInputActivity: {
+                                session.noteInputActivity()
+                            }
+                        )
                     }
-                )
-            }
+                }
         }
     }
 
@@ -354,91 +471,47 @@ struct RootView: View {
 
     @ViewBuilder
     private func bottomScreenView(allowFill: Bool) -> some View {
+        let screen = ScreenMetalView(bridge: session.bridge, kind: .bottom) {
+            session.noteInputActivity()
+        }
         if allowFill {
-            ScreenMetalView(bridge: session.bridge, kind: .bottom) {
-                session.noteInputActivity()
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            screen.frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            ScreenMetalView(bridge: session.bridge, kind: .bottom) {
-                session.noteInputActivity()
-            }
-            .aspectRatio(session.bottomAspectRatio, contentMode: .fit)
+            screen.aspectRatio(session.bottomAspectRatio, contentMode: .fit)
         }
     }
 
     private func hingeControlStrip(compact: Bool) -> some View {
         HStack(spacing: compact ? 5 : 8) {
-            if session.directTouchEnabled {
-                creaseTapPill("Menu", icon: "line.3.horizontal") {
-                    session.gamepad.pulseButton(.start)
-                }
-                creaseTapPill("Back", icon: "arrow.uturn.backward") {
-                    session.gamepad.pulseButton(.B)
-                }
-                creaseTapPill("Run", icon: "figure.run") {
-                    session.gamepad.pulseButton(.L)
-                }
-                if !compact {
-                    creaseTapPill("Bike", icon: "bicycle") {
-                        session.gamepad.pulseButton(.Y)
-                    }
-                }
-                Spacer(minLength: 4)
-                TouchPillButton("FF") { down in
-                    session.gamepad.setButton(.R, down: down)
-                }
-                .frame(width: 42, height: 22)
-            } else {
-                if session.hinge.isClamshell, let deg = session.hinge.angleDegrees {
-                    Label("\(Int(deg.rounded()))°", systemImage: "laptopcomputer")
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(Color(white: 0.6))
-                }
-                if let name = session.gamepad.connectedControllerName {
-                    Label(name, systemImage: "gamecontroller.fill")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Color(red: 0.96, green: 0.77, blue: 0.26))
-                        .lineLimit(1)
-                }
-                Spacer()
-                Button {
-                    session.controlMode = .touchScreen
-                    session.noteInputActivity()
-                } label: {
-                    Label("100% Touch", systemImage: "hand.tap")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Color(white: 0.85))
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 3)
-                        .background(Color.white.opacity(0.10), in: Capsule())
-                }
-                .buttonStyle(.plain)
+            if session.hinge.isClamshell, let deg = session.hinge.angleDegrees {
+                Label("\(Int(deg.rounded()))°", systemImage: "laptopcomputer")
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(Color(white: 0.6))
             }
+            if let name = session.gamepad.connectedControllerName {
+                Label(name, systemImage: "gamecontroller.fill")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Color(red: 0.96, green: 0.77, blue: 0.26))
+                    .lineLimit(1)
+            }
+            Spacer()
+            Button {
+                session.controlMode = .touchScreen
+                session.noteInputActivity()
+            } label: {
+                Label("100% Touch", systemImage: "hand.tap")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Color(white: 0.85))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 3)
+                    .background(Color.white.opacity(0.10), in: Capsule())
+            }
+            .buttonStyle(.plain)
 
             menuButton
         }
         .padding(.horizontal, compact ? 8 : 12)
         .background(Color(red: 0.07, green: 0.07, blue: 0.11))
-    }
-
-    private func creaseTapPill(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
-        Button {
-            action()
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: icon)
-                    .font(.system(size: 10, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 11, weight: .semibold))
-            }
-            .foregroundStyle(Color(white: 0.9))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(Color.white.opacity(0.11), in: Capsule())
-            .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 0.8))
-        }
-        .buttonStyle(.plain)
     }
 
     private var menuButton: some View {
@@ -595,16 +668,16 @@ struct RootView: View {
                 } header: {
                     Text("Display & Controls")
                 } footer: {
-                    Text("100% Touch removes all fake buttons: drag anywhere on the top game screen to walk (pull further to sprint), tap to talk/advance, and use the full-screen bottom panel for battles, menus, shops, and naming.")
+                    Text("100% Touch reserves the bottom 1/3 for a dedicated Thumb Glide pad + RPG action controls while keeping the companion unobstructed above, plus tap-to-walk & follow-finger directly on the top screen.")
                 }
 
                 if session.controlMode == .touchScreen {
                     Section("100% Touch Gestures") {
-                        controlRow("Drag Top Screen", "Walk 8-way (pull further to run)")
-                        controlRow("Tap Top Screen", "Talk / check / advance text")
+                        controlRow("Tap Top Screen", "Walk to ground spot · Talk on Ness/text")
+                        controlRow("Hold Top Screen", "Follow-your-finger movement (far = run)")
+                        controlRow("Bottom-Left Pad", "Smooth 8-way thumb glide (far = run)")
+                        controlRow("Talk / OK & Back", "Confirm, check, cancel & advance text")
                         controlRow("2-Finger Tap", "Open field menu · Back in menus")
-                        controlRow("Swipe in Title/Menu", "Move cursor up / down / left / right")
-                        controlRow("Bottom Screen", "Direct touch battles, menus, map & keyboard")
                     }
                 } else {
                     Section("Modern Controller Layout") {

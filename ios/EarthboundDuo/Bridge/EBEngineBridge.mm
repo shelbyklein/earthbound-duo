@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstring>
 #include <fstream>
@@ -13,6 +14,10 @@
 #include <vector>
 
 #include "engine.h"
+extern "C" {
+#include "snes.h"
+#include "ppu.h"
+}
 
 namespace {
 
@@ -151,8 +156,22 @@ void screenShift(int which, int &dx, int &dy) {
     std::atomic<bool> _loginReq;
     std::atomic<int> _screenKind;
     std::atomic<bool> _fieldIdle;
+    std::atomic<bool> _hasWalkTarget;
+    std::atomic<float> _walkTargetNormX;
+    std::atomic<float> _walkTargetNormY;
     std::atomic<int> _topW;
     std::atomic<int> _topH;
+
+    // 60 Hz closed-loop touch-to-move navigator state (guarded by _engineLock)
+    int _walkMode;            // 0 = none, 1 = walk to world target, 2 = follow finger on screen
+    int _walkTargetWorldX;
+    int _walkTargetWorldY;
+    float _followScreenX;
+    float _followScreenY;
+    int _stuckRefX;
+    int _stuckRefY;
+    int _stuckFrames;
+    bool _navHeld[5];         // 0=Up, 1=Down, 2=Left, 3=Right, 4=B(sprint)
 
     std::vector<uint32_t> _motionPrev;
     std::atomic<int64_t> _lastMotionMs;
@@ -171,8 +190,20 @@ void screenShift(int which, int &dx, int &dy) {
         _loginReq.store(false);
         _screenKind.store(0);
         _fieldIdle.store(false);
+        _hasWalkTarget.store(false);
+        _walkTargetNormX.store(0.5f);
+        _walkTargetNormY.store(0.5f);
         _topW.store(400);
         _topH.store(224);
+        _walkMode = 0;
+        _walkTargetWorldX = 0;
+        _walkTargetWorldY = 0;
+        _followScreenX = 200.0f;
+        _followScreenY = 112.0f;
+        _stuckRefX = 0;
+        _stuckRefY = 0;
+        _stuckFrames = 0;
+        for (int i = 0; i < 5; i++) _navHeld[i] = false;
         _lastMotionMs.store(0);
         _vsTime = 0;
         _vsCount = 0;
@@ -212,6 +243,18 @@ void screenShift(int which, int &dx, int &dy) {
 
 - (BOOL)isFieldIdle {
     return _fieldIdle.load(std::memory_order_relaxed);
+}
+
+- (BOOL)hasWalkTarget {
+    return _hasWalkTarget.load(std::memory_order_relaxed);
+}
+
+- (CGFloat)walkTargetNormX {
+    return static_cast<CGFloat>(_walkTargetNormX.load(std::memory_order_relaxed));
+}
+
+- (CGFloat)walkTargetNormY {
+    return static_cast<CGFloat>(_walkTargetNormY.load(std::memory_order_relaxed));
 }
 
 - (NSInteger)stillSeconds {
@@ -287,6 +330,9 @@ void screenShift(int which, int &dx, int &dy) {
 - (void)setPaused:(BOOL)paused {
     _paused.store(paused, std::memory_order_release);
     std::lock_guard<std::mutex> g(_engineLock);
+    if (paused) {
+        [self clearNavLocked];
+    }
     if (_engine && paused) {
         _engine->suspend();
     }
@@ -314,6 +360,9 @@ void screenShift(int which, int &dx, int &dy) {
 - (void)setButton:(EBButton)button pressed:(BOOL)pressed {
     if (button < 0 || button >= 12) return;
     std::lock_guard<std::mutex> g(_engineLock);
+    if (pressed && _walkMode != 0) {
+        [self clearNavLocked];
+    }
     if (_engine) {
         _engine->setButton(static_cast<int>(button), pressed);
     }
@@ -321,10 +370,181 @@ void screenShift(int which, int &dx, int &dy) {
 
 - (void)releaseAllButtons {
     std::lock_guard<std::mutex> g(_engineLock);
+    [self clearNavLocked];
     if (!_engine) return;
     for (int i = 0; i < 12; i++) {
         _engine->setButton(i, false);
     }
+}
+
+- (void)nessScreenPosLockedOutX:(int *)outX outY:(int *)outY {
+    int tw = _engine->topW();
+    int wideExtra = (tw - 256) / 2;
+    int sx = 128;
+    int sy = 112;
+    if (Snes *snes = _engine->snes()) {
+        if (Ppu *ppu = snes->ppu) {
+            int px = _engine->game().posX();
+            int py = _engine->game().posY();
+            int camH = (ppu->snapH + ppu->scrollFixX) & 0x3ff;
+            int camV = (ppu->snapV + ppu->scrollFixY) & 0x3ff;
+            int dx = (px - camH) & 0x3ff;
+            if (dx >= 512) dx -= 1024;
+            int dy = (py - camV) & 0x3ff;
+            if (dy >= 512) dy -= 1024;
+            if (dx >= -16 && dx <= 272) sx = dx;
+            if (dy >= -16 && dy <= 240) sy = dy;
+        }
+    }
+    *outX = wideExtra + sx;
+    *outY = sy;
+}
+
+- (void)applyNavLockedUp:(bool)up down:(bool)down left:(bool)left right:(bool)right sprint:(bool)sprint {
+    if (!_engine) return;
+    const bool want[5] = {up, down, left, right, sprint};
+    const int btns[5] = {ebt::kUp, ebt::kDown, ebt::kLeft, ebt::kRight, ebt::kB};
+    for (int i = 0; i < 5; i++) {
+        if (_navHeld[i] != want[i]) {
+            _navHeld[i] = want[i];
+            _engine->setButton(btns[i], want[i]);
+        }
+    }
+}
+
+- (void)clearNavLocked {
+    _walkMode = 0;
+    _stuckFrames = 0;
+    _hasWalkTarget.store(false, std::memory_order_relaxed);
+    [self applyNavLockedUp:false down:false left:false right:false sprint:false];
+}
+
+- (void)stepTouchNavLocked {
+    if (!_engine || _walkMode == 0) return;
+
+    if (!_engine->fieldIdleNow()) {
+        if (_walkMode == 1) {
+            // Arrived at a door, battle, cutscene, or dialogue: finish tap-to-walk cleanly.
+            [self clearNavLocked];
+        } else {
+            // Follow-finger: pause steering while not on open field, resume smoothly if still held.
+            [self applyNavLockedUp:false down:false left:false right:false sprint:false];
+        }
+        return;
+    }
+
+    int px = _engine->game().posX();
+    int py = _engine->game().posY();
+    int nessSX = 200, nessSY = 112;
+    [self nessScreenPosLockedOutX:&nessSX outY:&nessSY];
+    int tw = _engine->topW();
+    int th = _engine->topH();
+
+    float dx = 0.0f;
+    float dy = 0.0f;
+    bool allowSprint = false;
+
+    if (_walkMode == 1) {
+        dx = static_cast<float>(_walkTargetWorldX - px);
+        dy = static_cast<float>(_walkTargetWorldY - py);
+        float dist = std::hypot(dx, dy);
+
+        // Update screen-space beacon position so it stays glued to the ground as the camera scrolls.
+        float bsx = static_cast<float>(nessSX) + dx;
+        float bsy = static_cast<float>(nessSY) + dy;
+        _walkTargetNormX.store(std::clamp(bsx / std::max(1, tw), 0.0f, 1.0f), std::memory_order_relaxed);
+        _walkTargetNormY.store(std::clamp(bsy / std::max(1, th), 0.0f, 1.0f), std::memory_order_relaxed);
+        _hasWalkTarget.store(true, std::memory_order_relaxed);
+
+        if (dist <= 5.0f) {
+            [self clearNavLocked];
+            return;
+        }
+
+        // Obstacle / stuck detector: if Ness hasn't moved at least 2 px over 18 frames (~0.3s), stop cleanly.
+        _stuckFrames++;
+        if (_stuckFrames >= 18) {
+            if (std::abs(px - _stuckRefX) + std::abs(py - _stuckRefY) < 2) {
+                [self clearNavLocked];
+                return;
+            }
+            _stuckRefX = px;
+            _stuckRefY = py;
+            _stuckFrames = 0;
+        }
+        allowSprint = dist > 56.0f;
+    } else if (_walkMode == 2) {
+        dx = _followScreenX - static_cast<float>(nessSX);
+        dy = _followScreenY - static_cast<float>(nessSY);
+        float dist = std::hypot(dx, dy);
+        _hasWalkTarget.store(false, std::memory_order_relaxed);
+        if (dist < 14.0f) {
+            [self applyNavLockedUp:false down:false left:false right:false sprint:false];
+            return;
+        }
+        allowSprint = dist > 78.0f;
+    }
+
+    float ax = std::fabs(dx);
+    float ay = std::fabs(dy);
+    bool left = false, right = false, up = false, down = false;
+    // Crisp 8-way octant steering (tan 22.5 deg ~= 0.414)
+    if (ax > 3.0f && ax > ay * 0.414f) {
+        if (dx < 0) left = true; else right = true;
+    }
+    if (ay > 3.0f && ay > ax * 0.414f) {
+        if (dy < 0) up = true; else down = true;
+    }
+    [self applyNavLockedUp:up down:down left:left right:right sprint:allowSprint];
+}
+
+- (BOOL)setWalkTargetNormX:(CGFloat)nx y:(CGFloat)ny {
+    std::lock_guard<std::mutex> g(_engineLock);
+    if (!_engine || !_engine->fieldIdleNow()) {
+        [self clearNavLocked];
+        return NO;
+    }
+    int tw = _engine->topW();
+    int th = _engine->topH();
+    float gx = static_cast<float>(std::clamp(nx, 0.0, 1.0)) * tw;
+    float gy = static_cast<float>(std::clamp(ny, 0.0, 1.0)) * th;
+    int nessSX = 200, nessSY = 112;
+    [self nessScreenPosLockedOutX:&nessSX outY:&nessSY];
+
+    float dx = gx - static_cast<float>(nessSX);
+    float dy = gy - static_cast<float>(nessSY);
+    // Tapping right on/next to Ness means Talk / Check instead of walking.
+    if (std::hypot(dx, dy) <= 20.0f) {
+        [self clearNavLocked];
+        return NO;
+    }
+
+    int px = _engine->game().posX();
+    int py = _engine->game().posY();
+    _walkTargetWorldX = px + static_cast<int>(std::lround(dx));
+    _walkTargetWorldY = py + static_cast<int>(std::lround(dy));
+    _stuckRefX = px;
+    _stuckRefY = py;
+    _stuckFrames = 0;
+    _walkMode = 1;
+    _walkTargetNormX.store(static_cast<float>(std::clamp(nx, 0.0, 1.0)), std::memory_order_relaxed);
+    _walkTargetNormY.store(static_cast<float>(std::clamp(ny, 0.0, 1.0)), std::memory_order_relaxed);
+    _hasWalkTarget.store(true, std::memory_order_relaxed);
+    return YES;
+}
+
+- (void)setFollowFingerNormX:(CGFloat)nx y:(CGFloat)ny {
+    std::lock_guard<std::mutex> g(_engineLock);
+    if (!_engine) return;
+    _followScreenX = static_cast<float>(std::clamp(nx, 0.0, 1.0)) * _engine->topW();
+    _followScreenY = static_cast<float>(std::clamp(ny, 0.0, 1.0)) * _engine->topH();
+    _walkMode = 2;
+    _hasWalkTarget.store(false, std::memory_order_relaxed);
+}
+
+- (void)clearWalkTarget {
+    std::lock_guard<std::mutex> g(_engineLock);
+    [self clearNavLocked];
 }
 
 - (void)sendTouchX:(NSInteger)x y:(NSInteger)y action:(EBTouchAction)action {
@@ -569,6 +789,8 @@ void screenShift(int which, int &dx, int &dy) {
         {
             std::lock_guard<std::mutex> g(_engineLock);
             if (!_engine) continue;
+
+            [self stepTouchNavLocked];
 
             if (_engine->fastForward()) {
                 for (int extra = 0; extra < 3 && elapsedMs(t0) + hiddenMs + frameMs < 13.5; extra++) {

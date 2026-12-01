@@ -92,6 +92,9 @@ typedef void (^EBBottomFrameBlock)(const uint32_t *pixels,
 @property (nonatomic, readonly) NSInteger bottomHeight;
 @property (nonatomic, readonly) EBBottomScreenKind currentBottomScreen;
 @property (nonatomic, readonly) BOOL isFieldIdle;
+@property (nonatomic, readonly) BOOL hasWalkTarget;
+@property (nonatomic, readonly) CGFloat walkTargetNormX;
+@property (nonatomic, readonly) CGFloat walkTargetNormY;
 @property (nonatomic, readonly) NSInteger stillSeconds;
 @property (nonatomic, readonly) uint64_t topGeneration;
 @property (nonatomic, readonly) uint64_t bottomGeneration;
@@ -108,6 +111,12 @@ typedef void (^EBBottomFrameBlock)(const uint32_t *pixels,
 - (void)releaseAllButtons;
 - (void)sendTouchX:(NSInteger)x y:(NSInteger)y action:(EBTouchAction)action;
 - (void)sendUIAction:(EBUIAction)action NS_SWIFT_NAME(sendUIAction(_:));
+
+/// Touch-to-move on the top game screen (normalized 0..1 coordinates in the game picture).
+/// Returns YES if a walk target was set; NO if the tap landed right on Ness (caller should Talk/Check).
+- (BOOL)setWalkTargetNormX:(CGFloat)nx y:(CGFloat)ny;
+- (void)setFollowFingerNormX:(CGFloat)nx y:(CGFloat)ny;
+- (void)clearWalkTarget;
 - (void)setBottomDimmed:(BOOL)dimmed;
 - (void)setDebugTools:(BOOL)enabled;
 
