@@ -47,6 +47,13 @@ final class EmulatorSession {
         }
     }
 
+    /// Stretches the bottom companion to fill its full display region edge-to-edge (default ON).
+    var fillBottomScreen: Bool {
+        didSet {
+            UserDefaults.standard.set(fillBottomScreen, forKey: "EarthboundFillBottom")
+        }
+    }
+
     /// True when the classic fake SNES D-pad / A-B-X-Y overlay should be shown.
     var showTouchPad: Bool {
         controlMode == .touchPad && !gamepad.hasPhysicalController
@@ -86,6 +93,11 @@ final class EmulatorSession {
             self.controlMode = saved
         } else {
             self.controlMode = .touchScreen
+        }
+        if UserDefaults.standard.object(forKey: "EarthboundFillBottom") != nil {
+            self.fillBottomScreen = UserDefaults.standard.bool(forKey: "EarthboundFillBottom")
+        } else {
+            self.fillBottomScreen = true
         }
         self.audio = AudioPlayer(bridge: bridge)
         self.retroAchievements = RetroAchievementsClient(bridge: bridge)
