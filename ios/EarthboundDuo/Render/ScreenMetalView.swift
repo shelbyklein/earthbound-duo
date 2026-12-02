@@ -250,7 +250,7 @@ struct ScreenMetalView: UIViewRepresentable {
                 rawH = Int((412.0 / aspect).rounded())
             }
             // Round to even pixel dimensions and clamp within safe engine bounds.
-            let targetW = max(360, min(740, (rawW / 2) * 2))
+            let targetW = max(360, min(860, (rawW / 2) * 2))
             let targetH = max(320, min(600, (rawH / 2) * 2))
             if targetW != requestedBottomW || targetH != requestedBottomH {
                 requestedBottomW = targetW

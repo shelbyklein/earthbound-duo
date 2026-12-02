@@ -120,6 +120,8 @@ typedef void (^EBBottomFrameBlock)(const uint32_t *pixels,
 - (void)clearWalkTarget;
 - (void)setBottomDimmed:(BOOL)dimmed;
 - (void)setBottomSizeWidth:(NSInteger)width height:(NSInteger)height;
+- (void)setTopExtraColumns:(NSInteger)extraColumns;
+- (void)setCompanionVisible:(BOOL)visible;
 - (void)setDebugTools:(BOOL)enabled;
 
 /// Lock-free real-time audio pull (called on AVAudioSourceNode render thread).

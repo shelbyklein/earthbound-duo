@@ -164,6 +164,8 @@ void screenShift(int which, int &dx, int &dy) {
     std::atomic<int> _topH;
     std::atomic<int> _bottomW;
     std::atomic<int> _bottomH;
+    std::atomic<int> _topExtra;
+    std::atomic<bool> _companionVisible;
 
     // 60 Hz closed-loop touch-to-move navigator state (guarded by _engineLock)
     int _walkMode;            // 0 = none, 1 = walk to world target, 2 = follow finger on screen
@@ -201,6 +203,8 @@ void screenShift(int which, int &dx, int &dy) {
         _topH.store(224);
         _bottomW.store(ebt::kBottomW);
         _bottomH.store(ebt::kBottomH);
+        _topExtra.store(72);
+        _companionVisible.store(true);
         _walkMode = 0;
         _walkTargetWorldX = 0;
         _walkTargetWorldY = 0;
@@ -301,6 +305,8 @@ void screenShift(int which, int &dx, int &dy) {
             int bw = _bottomW.load(std::memory_order_relaxed);
             int bh = _bottomH.load(std::memory_order_relaxed);
             _engine->setBottomSize(bw, bh);
+            _engine->setWidescreen(_topExtra.load(std::memory_order_relaxed));
+            _engine->setCompanionVisible(_companionVisible.load(std::memory_order_relaxed));
             _bottomW.store(_engine->bottomW(), std::memory_order_relaxed);
             _bottomH.store(_engine->bottomH(), std::memory_order_relaxed);
             _topW.store(_engine->topW(), std::memory_order_relaxed);
@@ -583,7 +589,7 @@ void screenShift(int which, int &dx, int &dy) {
 }
 
 - (void)setBottomSizeWidth:(NSInteger)width height:(NSInteger)height {
-    int w = std::clamp(static_cast<int>(width), 360, 760);
+    int w = std::clamp(static_cast<int>(width), 360, 860);
     int h = std::clamp(static_cast<int>(height), 320, 620);
     _bottomW.store(w, std::memory_order_relaxed);
     _bottomH.store(h, std::memory_order_relaxed);
@@ -592,6 +598,24 @@ void screenShift(int which, int &dx, int &dy) {
         _engine->setBottomSize(w, h);
         _bottomW.store(_engine->bottomW(), std::memory_order_relaxed);
         _bottomH.store(_engine->bottomH(), std::memory_order_relaxed);
+    }
+}
+
+- (void)setTopExtraColumns:(NSInteger)extraColumns {
+    int clamped = std::clamp(static_cast<int>(extraColumns), 0, 96);
+    _topExtra.store(clamped, std::memory_order_relaxed);
+    std::lock_guard<std::mutex> g(_engineLock);
+    if (_engine) {
+        _engine->setWidescreen(clamped);
+        _topW.store(_engine->topW(), std::memory_order_relaxed);
+    }
+}
+
+- (void)setCompanionVisible:(BOOL)visible {
+    _companionVisible.store(visible, std::memory_order_relaxed);
+    std::lock_guard<std::mutex> g(_engineLock);
+    if (_engine) {
+        _engine->setCompanionVisible(visible);
     }
 }
 

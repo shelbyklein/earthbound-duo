@@ -158,7 +158,8 @@ void Engine::setWidescreen(int extra) {
   wideExtra_ = extra < 0 ? 0 : extra > PPU_WIDE_MAX ? PPU_WIDE_MAX : extra;
   topW_ = 256 + 2 * wideExtra_;
   if (snes_) snes_->ppu->wideExtra = wideExtra_;
-  patches_.setWidescreen((wideExtra_ + 7) / 8);
+  int tiles = (wideExtra_ + 7) / 8;
+  patches_.setWidescreen(ui_.settings().wide ? std::max(9, tiles) : tiles);
 }
 
 // On the open field with only the world on screen: no menu, no window, no text.
@@ -732,7 +733,7 @@ bool Engine::updateBattle() {
   if (!cmd && m.active) listHold_ = std::max(listHold_, 6);
   bg3List_ = (!cmd && m.active) || listHold_ > 0;
   if (listHold_ > 0 && !(!cmd && m.active)) listHold_--;
-  bg3Battle_ = ui_.settings().battleHideTop;
+  bg3Battle_ = companionVisible_ && ui_.settings().battleHideTop;
   applyBg3Mask();  // Won: enemies were there and are all gone, and the party is still standing.
   bool standing = false;
   for (int s = 0; s < kMaxParty; s++) {
@@ -1209,7 +1210,7 @@ void Engine::chooseBottomScreen() {
   // A game menu on the field: its choices as touch buttons. Held briefly while the game
   // swaps one window for the next, so the screen does not flicker back to the tabs.
   menuNow_ = readMenu();
-  patches_.setShopOpen(menuNow_.active && menuNow_.shop);
+  patches_.setShopOpen(companionVisible_ && menuNow_.active && menuNow_.shop);
   if (menuNow_.active) {
     // The question the game just asked (its last paragraph, which starts with its bullet),
     // and a price in it: the pop-up shows them with the wallet.

@@ -155,7 +155,8 @@ struct TouchAnalogStickView: UIViewRepresentable {
         }
 
         private var wellRadius: CGFloat {
-            max(34, min(bounds.width, bounds.height) * 0.40)
+            let minDim = min(bounds.width, bounds.height)
+            return min(minDim * 0.46, max(20, minDim * 0.40))
         }
 
         private var knobRadius: CGFloat {
@@ -163,7 +164,7 @@ struct TouchAnalogStickView: UIViewRepresentable {
         }
 
         private var maxTravel: CGFloat {
-            max(28, wellRadius * 0.85)
+            max(18, wellRadius * 0.85)
         }
 
         override func draw(_ rect: CGRect) {
@@ -261,11 +262,13 @@ struct TouchAnalogStickView: UIViewRepresentable {
                 var rawDist = hypot(dx, dy)
 
                 // Gently drag (0, 0) origin along if thumb stretches far past the rim so reversing is instant
-                let followLimit = travel + 22
+                let followLimit = travel + (wellRadius < 28 ? 14 : 22)
                 if rawDist > followLimit {
                     let pull = rawDist - followLimit
-                    stickCenter.x = max(12, min(bounds.width - 12, stickCenter.x + (dx / rawDist) * pull))
-                    stickCenter.y = max(12, min(bounds.height - 12, stickCenter.y + (dy / rawDist) * pull))
+                    let padX = min(12, bounds.width * 0.20)
+                    let padY = min(12, bounds.height * 0.25)
+                    stickCenter.x = max(padX, min(bounds.width - padX, stickCenter.x + (dx / rawDist) * pull))
+                    stickCenter.y = max(padY, min(bounds.height - padY, stickCenter.y + (dy / rawDist) * pull))
                     dx = p.x - stickCenter.x
                     dy = p.y - stickCenter.y
                     rawDist = hypot(dx, dy)
@@ -422,7 +425,7 @@ struct DeckMomentaryButton: UIViewRepresentable {
         }
 
         override func draw(_ rect: CGRect) {
-            let corner: CGFloat = subtitle == nil ? 8 : 16
+            let corner: CGFloat = subtitle == nil ? 8 : (rect.height < 64 ? 12 : 16)
             let path = UIBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), cornerRadius: corner)
 
             let gold = UIColor(red: 0.96, green: 0.77, blue: 0.26, alpha: 1.0)
@@ -446,21 +449,25 @@ struct DeckMomentaryButton: UIViewRepresentable {
             path.lineWidth = isDown ? 1.8 : 1.1
             path.stroke()
 
-            let titleFont = UIFont.systemFont(ofSize: subtitle == nil ? 11 : (isCompact ? 14 : 17), weight: .bold)
+            let titleFont = UIFont.systemFont(
+                ofSize: subtitle == nil ? 11 : (rect.height < 64 ? 13 : (isCompact ? 14 : 17)),
+                weight: .bold
+            )
             let titleAttrs: [NSAttributedString.Key: Any] = [.font: titleFont, .foregroundColor: fg]
             let titleStr = title as NSString
             let tSize = titleStr.size(withAttributes: titleAttrs)
 
-            if let sub = subtitle, rect.height >= 54 {
-                let subFont = UIFont.systemFont(ofSize: isCompact ? 10 : 11, weight: .medium)
+            if let sub = subtitle, rect.height >= 48 {
+                let subFont = UIFont.systemFont(ofSize: rect.height < 64 ? 9.5 : (isCompact ? 10 : 11), weight: .medium)
                 let subColor = isDown && accent ? UIColor.black.withAlphaComponent(0.7) : fg.withAlphaComponent(0.65)
                 let subAttrs: [NSAttributedString.Key: Any] = [.font: subFont, .foregroundColor: subColor]
                 let subStr = sub as NSString
                 let sSize = subStr.size(withAttributes: subAttrs)
-                let totalH = tSize.height + sSize.height + 2
+                let gap: CGFloat = rect.height < 64 ? 1 : 2
+                let totalH = tSize.height + sSize.height + gap
                 let topY = rect.midY - totalH * 0.5
                 titleStr.draw(at: CGPoint(x: rect.midX - tSize.width * 0.5, y: topY), withAttributes: titleAttrs)
-                subStr.draw(at: CGPoint(x: rect.midX - sSize.width * 0.5, y: topY + tSize.height + 2), withAttributes: subAttrs)
+                subStr.draw(at: CGPoint(x: rect.midX - sSize.width * 0.5, y: topY + tSize.height + gap), withAttributes: subAttrs)
             } else {
                 titleStr.draw(at: CGPoint(x: rect.midX - tSize.width * 0.5, y: rect.midY - tSize.height * 0.5), withAttributes: titleAttrs)
             }
@@ -506,5 +513,140 @@ struct DeckMomentaryButton: UIViewRepresentable {
         override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
             scheduleRelease()
         }
+    }
+}
+
+/// Ultra-slim zero-overlap bottom rail for closed-screen / compact landscape.
+/// Sits strictly inside the natural letterbox strip below the full-width 16:9 game screen;
+/// movement is handled directly via touch + hold anywhere on the game screen, freeing the
+/// entire rail for generous utility and Back / Talk buttons.
+struct CompactLandscapeRail: View {
+    let controllerOnly: Bool
+    let controllerName: String?
+    let isAutoRun: Bool
+    let companionOpen: Bool
+    let leadingInset: CGFloat
+    let trailingInset: CGFloat
+    let onHoldButton: (EBButton, Bool) -> Void
+    let onPulseButton: (EBButton) -> Void
+    let onToggleCompanion: () -> Void
+    let onOpenMenu: () -> Void
+
+    var body: some View {
+        Group {
+            if controllerOnly {
+                HStack(spacing: 8) {
+                    DeckPillButton(
+                        companionOpen ? "Game" : "Companion",
+                        icon: companionOpen ? "gamecontroller" : "square.grid.2x2",
+                        active: companionOpen
+                    ) {
+                        onToggleCompanion()
+                    }
+                    .frame(width: 112)
+
+                    DeckPillButton("Run", icon: "figure.run", active: isAutoRun) {
+                        onPulseButton(.L)
+                    }
+                    .frame(width: 72)
+
+                    Spacer(minLength: 8)
+
+                    if let name = controllerName {
+                        Label(name, systemImage: "gamecontroller.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Color(red: 0.96, green: 0.77, blue: 0.26))
+                            .lineLimit(1)
+                    }
+
+                    Button {
+                        onOpenMenu()
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(Color(white: 0.85))
+                            .frame(width: 34, height: 26)
+                            .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.vertical, 6)
+            } else {
+                GeometryReader { geo in
+                    let h = geo.size.height
+                    let w = geo.size.width
+                    let gap: CGFloat = 10
+                    let actionsW: CGFloat = round(w * 0.50)
+
+                    HStack(spacing: gap) {
+                        // Left half: expanded 2-row utility cluster
+                        VStack(spacing: 6) {
+                            HStack(spacing: 6) {
+                                DeckPillButton(
+                                    companionOpen ? "Game" : "Companion",
+                                    icon: companionOpen ? "gamecontroller" : "square.grid.2x2",
+                                    active: companionOpen
+                                ) {
+                                    onToggleCompanion()
+                                }
+                                DeckPillButton("Run", icon: "figure.run", active: isAutoRun) {
+                                    onPulseButton(.L)
+                                }
+                                .frame(width: max(84, w * 0.14))
+                            }
+                            .frame(maxHeight: .infinity)
+
+                            HStack(spacing: 6) {
+                                DeckPillButton("Menu", icon: "line.3.horizontal", active: false) {
+                                    onPulseButton(.start)
+                                }
+                                DeckMomentaryButton(title: "FF", accent: false, isCompact: true) { down in
+                                    onHoldButton(.R, down)
+                                }
+                                .frame(width: max(58, w * 0.10))
+                                Button {
+                                    onOpenMenu()
+                                } label: {
+                                    Image(systemName: "ellipsis")
+                                        .font(.system(size: 13, weight: .bold))
+                                        .foregroundStyle(Color(white: 0.88))
+                                        .frame(width: max(46, w * 0.08))
+                                        .frame(maxHeight: .infinity)
+                                        .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .frame(maxHeight: .infinity)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: h)
+
+                        // Right half: generous Back + Talk / OK action pads
+                        HStack(spacing: 8) {
+                            DeckMomentaryButton(title: "Back", subtitle: "Cancel", accent: false, isCompact: true) { down in
+                                onHoldButton(.B, down)
+                            }
+                            .frame(width: round(actionsW * 0.45), height: h)
+
+                            DeckMomentaryButton(title: "Talk / OK", subtitle: "Check", accent: true, isCompact: true) { down in
+                                onHoldButton(.A, down)
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: h)
+                        }
+                        .frame(width: actionsW, height: h)
+                    }
+                }
+                .padding(.vertical, 6)
+            }
+        }
+        .padding(.leading, max(12, leadingInset))
+        .padding(.trailing, max(12, trailingInset))
+        .background(
+            Color(red: 0.05, green: 0.05, blue: 0.08)
+                .overlay(alignment: .top) {
+                    Rectangle()
+                        .fill(Color.white.opacity(0.10))
+                        .frame(height: 0.5)
+                }
+        )
     }
 }

@@ -61,6 +61,8 @@ class Engine {
   // also while Equip / bicycle automation runs: its menus are hidden, so finish it fast
   bool fastForward() const { return fastForward_ || !equipSteps_.empty(); }
   bool autoRun() const { return autoRun_; }
+  // When false (single-screen closed landscape), keep the native SNES battle HUD and shop hints visible on the main screen.
+  void setCompanionVisible(bool visible) { companionVisible_ = visible; }
   // Test builds: the last judder recorded (see watchJudder), once.
   std::string takeJudderNote() { std::string s = judderLog_; judderLog_.clear(); return s; }
   const uint32_t* bottomPixels() const { return canvas_.data(); }
@@ -68,7 +70,7 @@ class Engine {
   int bottomH() const { return canvas_.h(); }
   void setBottomSize(int w, int h) {
     if (w < 360) w = 360;
-    if (w > 760) w = 760;
+    if (w > 860) w = 860;
     if (h < 320) h = 320;
     if (h > 620) h = 620;
     if (canvas_.w() != w || canvas_.h() != h) canvas_ = Canvas(w, h);
@@ -169,6 +171,7 @@ class Engine {
   bool cmdEver_ = false;    // cmdTiles_ were recorded at some point (kept across battles)
   WideBox wide_;            // the field text box across the widescreen
   bool battleMenu_ = false;
+  bool companionVisible_ = true;
   int choosing_ = 0;            // in battle: a command, target or item being picked (frames left)
   bool battleCounted_ = false; // this battle's enemies have been counted in the compendium
   int battleGone_ = 0;

@@ -6,6 +6,7 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var coverFocusCompanion = false
+    @State private var showCompactCompanion = false
     @State private var raUsername = ""
     @State private var raPassword = ""
 
@@ -27,6 +28,14 @@ struct RootView: View {
             let isCover = forcedCover || DuoDevice.isCover(size)
             let isLandscape = size.width > size.height
             let isUnfoldedInner = !isCover && min(size.width, size.height) >= DuoDevice.coverLimit
+            let isCompactLandscape = !isUnfoldedInner && isLandscape
+            let isCompanionVisible = !isCompactLandscape || showCompactCompanion || session.bottomScreenKind == .keyboard
+            let targetTopExtra = desiredTopExtraColumns(
+                size: size,
+                topInset: topInset,
+                isUnfoldedInner: isUnfoldedInner,
+                isLandscape: isLandscape
+            )
 
             ZStack {
                 Color.black.ignoresSafeArea()
@@ -45,8 +54,12 @@ struct RootView: View {
                     // iPhone Duo Unfolded Landscape — side-by-side book layout
                     unfoldedLandscapeLayout(size: size, topInset: topInset)
                 } else if isLandscape {
-                    // Cover screen or slab iPhone in landscape
-                    compactLandscapeLayout(size: size)
+                    // Cover screen or slab iPhone in landscape: zero-overlap full-width game + slim bottom rail
+                    compactLandscapeLayout(
+                        size: size,
+                        leadingInset: isSimulatedSize ? 0 : geo.safeAreaInsets.leading,
+                        trailingInset: isSimulatedSize ? 0 : geo.safeAreaInsets.trailing
+                    )
                 } else {
                     // Cover screen or slab iPhone in portrait
                     compactPortraitLayout(size: size, topInset: topInset)
@@ -75,6 +88,12 @@ struct RootView: View {
             .frame(width: geo.size.width, height: geo.size.height)
             .onChange(of: geo.size, initial: true) { _, newSize in
                 DuoDevice.recordScreenSize(newSize)
+            }
+            .onChange(of: isCompanionVisible, initial: true) { _, visible in
+                session.bridge.setCompanionVisible(visible)
+            }
+            .onChange(of: targetTopExtra, initial: true) { _, extra in
+                session.bridge.setTopExtraColumns(extra)
             }
         }
         .ignoresSafeArea()
@@ -116,111 +135,85 @@ struct RootView: View {
         session.directTouchEnabled && !session.gamepad.hasPhysicalController
     }
 
-    // MARK: - Unfolded Duo Portrait / Clamshell
+    /// Computes exact square-pixel SNES widescreen extra columns (0..96 → 256..448 × 224)
+    /// so the game matches the exact aspect ratio of the top half when the Duo is unfolded.
+    private func desiredTopExtraColumns(
+        size: CGSize,
+        topInset: CGFloat,
+        isUnfoldedInner: Bool,
+        isLandscape: Bool
+    ) -> Int {
+        guard isUnfoldedInner else {
+            return 72
+        }
+        let stripH: CGFloat = showBottomTouchDeck ? 0 : 24
+        let gameW: CGFloat
+        let gameH: CGFloat
+        if !isLandscape {
+            let halfH = floor(size.height * 0.5)
+            gameW = size.width
+            if session.swapScreens {
+                let lowerH = size.height - halfH
+                let deckH = showBottomTouchDeck ? round(lowerH / 3.0) : 0
+                gameH = max(120, lowerH - deckH)
+            } else {
+                gameH = max(120, halfH - topInset - stripH)
+            }
+        } else {
+            let halfW = size.width * 0.5
+            gameW = max(120, session.swapScreens ? (size.width - halfW - 1) : halfW)
+            let padH: CGFloat = session.showTouchPad ? 156 : 0
+            gameH = max(120, size.height - topInset - stripH - padH)
+        }
+        let aspect = gameW / gameH
+        let targetW = Int((224.0 * aspect).rounded())
+        return max(0, min(96, (targetW - 256) / 2))
+    }
+
+    // MARK: - Unfolded Duo Portrait / Clamshell (50/50 Top-Half Aspect Match)
 
     @ViewBuilder
     private func unfoldedPortraitLayout(size: CGSize, topInset: CGFloat) -> some View {
-        let halfH = size.height * 0.5
+        let halfH = floor(size.height * 0.5)
+        let lowerH = size.height - halfH
         let stripH: CGFloat = showBottomTouchDeck ? 0 : 24
-        let naturalTopH = min(halfH - stripH, size.width / session.topAspectRatio)
 
-        if session.hinge.isClamshell {
-            // Partially folded DS clamshell: keep screens cleanly split across the fold crease.
-            if session.swapScreens {
-                // Companion fills upper half; lower half has Game above the Touch Control Deck.
-                let lowerH = size.height - halfH
+        if session.swapScreens {
+            // Companion fills the entire upper half; lower half has Game above the Touch Control Deck.
+            VStack(spacing: 0) {
                 VStack(spacing: 0) {
-                    VStack(spacing: 0) {
-                        ZStack {
-                            Color(red: 0.05, green: 0.05, blue: 0.08)
-                            bottomScreenView
-                                .padding(.top, topInset)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        }
-                        if stripH > 0 {
-                            hingeControlStrip(compact: false)
-                                .frame(width: size.width, height: stripH)
-                        }
-                    }
-                    .frame(width: size.width, height: halfH)
-
-                    swappedLowerGamePane(size: CGSize(width: size.width, height: lowerH), compact: false)
-                }
-            } else {
-                VStack(spacing: 0) {
-                    VStack(spacing: 0) {
-                        topScreenContainer
+                    ZStack {
+                        Color(red: 0.05, green: 0.05, blue: 0.08)
+                        bottomScreenView
                             .padding(.top, topInset)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        if stripH > 0 {
-                            hingeControlStrip(compact: false)
-                                .frame(width: size.width, height: stripH)
-                        }
                     }
-                    .frame(width: size.width, height: halfH)
-                    .background(Color.black)
-
-                    bottomPaneContainer(size: CGSize(width: size.width, height: size.height - halfH), compact: false)
-                }
-            }
-        } else {
-            // Flat open portrait: exact 16:9 game height + full square-pixel companion + reserved bottom 1/3 deck.
-            let topRegionH = naturalTopH + topInset
-            let bottomRegionH = max(240, size.height - topRegionH - stripH)
-
-            if session.swapScreens {
-                if showBottomTouchDeck {
-                    let deckH = round(bottomRegionH / 3.0)
-                    let compH = max(120, size.height - topInset - naturalTopH - deckH)
-
-                    VStack(spacing: 0) {
-                        ZStack {
-                            Color(red: 0.05, green: 0.05, blue: 0.08)
-                            bottomScreenView
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        }
-                        .padding(.top, topInset)
-                        .frame(width: size.width, height: compH + topInset)
-                        .background(Color(red: 0.05, green: 0.05, blue: 0.08))
-
-                        topScreenContainer
-                            .frame(width: size.width, height: naturalTopH)
-                            .background(Color.black)
-
-                        deckView(compact: false)
-                            .frame(width: size.width, height: deckH)
-                    }
-                } else {
-                    VStack(spacing: 0) {
-                        ZStack {
-                            Color(red: 0.05, green: 0.05, blue: 0.08)
-                            bottomScreenView
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        }
-                        .padding(.top, topInset)
-                        .frame(width: size.width, height: bottomRegionH)
-                        .background(Color(red: 0.05, green: 0.05, blue: 0.08))
-
-                        hingeControlStrip(compact: false)
-                            .frame(width: size.width, height: stripH)
-
-                        swappedLowerGamePane(size: CGSize(width: size.width, height: topRegionH), compact: false)
-                    }
-                }
-            } else {
-                VStack(spacing: 0) {
-                    topScreenContainer
-                        .padding(.top, topInset)
-                        .frame(width: size.width, height: topRegionH)
-                        .background(Color.black)
-
                     if stripH > 0 {
                         hingeControlStrip(compact: false)
                             .frame(width: size.width, height: stripH)
                     }
-
-                    bottomPaneContainer(size: CGSize(width: size.width, height: bottomRegionH), compact: false)
                 }
+                .frame(width: size.width, height: halfH)
+
+                swappedLowerGamePane(size: CGSize(width: size.width, height: lowerH), compact: false)
+            }
+        } else {
+            // Game fills the entire upper half at its exact square-pixel aspect ratio (no 16:9 letterbox);
+            // lower half holds full-bleed Companion + reserved bottom 1/3 touch control deck.
+            VStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    topScreenContainer
+                        .padding(.top, topInset)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if stripH > 0 {
+                        hingeControlStrip(compact: false)
+                            .frame(width: size.width, height: stripH)
+                    }
+                }
+                .frame(width: size.width, height: halfH)
+                .background(Color.black)
+
+                bottomPaneContainer(size: CGSize(width: size.width, height: lowerH), compact: false)
             }
         }
     }
@@ -515,73 +508,101 @@ struct RootView: View {
         }
     }
 
-    // MARK: - Cover Screen / Slab iPhone (Landscape)
+    // MARK: - Cover Screen / Slab iPhone (Landscape — Zero-Overlap Game + Ultra-Slim Bottom Rail)
 
     @ViewBuilder
-    private func compactLandscapeLayout(size: CGSize) -> some View {
-        let gameW = size.width * 0.54
-        let compW = size.width - gameW
+    private func compactLandscapeLayout(size: CGSize, leadingInset: CGFloat, trailingInset: CGFloat) -> some View {
+        let controllerOnly = session.gamepad.hasPhysicalController || session.controlMode == .controllerOnly
+        let companionVisible = showCompactCompanion || session.bottomScreenKind == .keyboard
+        let naturalLeftover = floor(size.height - (size.width / session.topAspectRatio))
+        let railH: CGFloat = controllerOnly
+            ? max(38, min(48, naturalLeftover))
+            : max(66, min(84, naturalLeftover))
+        let stageH = max(160, size.height - railH)
 
-        let gameSide = ZStack(alignment: .topLeading) {
-            topScreenContainer
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if !showBottomTouchDeck {
-                menuButton
-                    .padding(8)
-            }
-        }
-        .frame(width: gameW)
-        .background(Color.black)
+        VStack(spacing: 0) {
+            ZStack(alignment: .topTrailing) {
+                topScreenContainer(holdJoystick: !controllerOnly)
+                    .frame(width: size.width, height: stageH)
+                    .background(Color.black)
 
-        let compSide = Group {
-            if showBottomTouchDeck {
-                let deckH = round(size.height / 3.0)
-                let compH = max(100, size.height - deckH)
-
-                VStack(spacing: 0) {
+                if companionVisible {
                     ZStack {
                         Color(red: 0.05, green: 0.05, blue: 0.08)
                         bottomScreenView
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                    .frame(width: compW, height: compH)
+                    .frame(width: size.width, height: stageH)
+                    .transition(.opacity)
 
-                    deckView(compact: true)
-                        .frame(width: compW, height: deckH)
+                    if session.bottomScreenKind != .keyboard {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                showCompactCompanion = false
+                            }
+                            session.noteInputActivity()
+                        } label: {
+                            Label("Game", systemImage: "xmark")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(.ultraThinMaterial, in: Capsule())
+                                .overlay(Capsule().stroke(Color.white.opacity(0.20), lineWidth: 0.8))
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 8)
+                        .padding(.trailing, max(10, trailingInset))
+                    }
                 }
-                .frame(width: compW, height: size.height)
-            } else {
-                ZStack {
-                    Color(red: 0.05, green: 0.05, blue: 0.08)
-                    bottomScreenView
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-                .frame(width: compW, height: size.height)
             }
-        }
+            .frame(width: size.width, height: stageH)
 
-        HStack(spacing: 0) {
-            if session.swapScreens {
-                compSide
-                gameSide
-            } else {
-                gameSide
-                compSide
-            }
+            CompactLandscapeRail(
+                controllerOnly: controllerOnly,
+                controllerName: session.gamepad.connectedControllerName,
+                isAutoRun: session.isAutoRun,
+                companionOpen: companionVisible,
+                leadingInset: leadingInset,
+                trailingInset: trailingInset,
+                onHoldButton: { btn, down in
+                    session.gamepad.setButton(btn, down: down)
+                },
+                onPulseButton: { btn in
+                    session.gamepad.pulseButton(btn)
+                },
+                onToggleCompanion: {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        showCompactCompanion.toggle()
+                    }
+                    session.noteInputActivity()
+                },
+                onOpenMenu: {
+                    session.presentQuickMenu = true
+                }
+            )
+            .frame(width: size.width, height: railH)
         }
+        .frame(width: size.width, height: size.height)
     }
 
     // MARK: - Shared Screen & Control Subviews
 
     private var topScreenContainer: some View {
+        topScreenContainer(holdJoystick: false)
+    }
+
+    private func topScreenContainer(holdJoystick: Bool) -> some View {
         ZStack {
             Color.black
             topScreenView
                 .overlay {
-                    if session.directTouchEnabled {
+                    if !holdJoystick && session.directTouchEnabled {
                         DirectTouchSurface(
                             bridge: session.bridge,
                             isFieldIdle: session.isFieldIdle,
+                            isAutoRun: session.isAutoRun,
+                            holdJoystickMode: false,
                             walkTarget: session.walkTarget,
                             onPulseButton: { btn in
                                 session.gamepad.pulseButton(btn)
@@ -592,6 +613,26 @@ struct RootView: View {
                         )
                     }
                 }
+
+            if holdJoystick {
+                DirectTouchSurface(
+                    bridge: session.bridge,
+                    isFieldIdle: session.isFieldIdle,
+                    isAutoRun: session.isAutoRun,
+                    holdJoystickMode: true,
+                    gameAspect: session.topAspectRatio,
+                    walkTarget: session.walkTarget,
+                    onHoldButton: { btn, down in
+                        session.gamepad.setButton(btn, down: down)
+                    },
+                    onPulseButton: { btn in
+                        session.gamepad.pulseButton(btn)
+                    },
+                    onInputActivity: {
+                        session.noteInputActivity()
+                    }
+                )
+            }
         }
     }
 
