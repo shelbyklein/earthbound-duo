@@ -5,17 +5,19 @@ import SwiftUI
 import UIKit
 
 enum ControlMode: String, CaseIterable, Identifiable {
-    case touchScreen   // 100% touch screen: direct drag/tap on game + clean crease actions (no fake SNES pad)
-    case touchPad      // Classic on-screen D-pad + A/B/X/Y flanking/below companion
+    case hybrid         // Touch-to-move on top + reserved bottom-1/3 deck with bottom-left D-pad & right actions
+    case touchScreen    // Pure 100% touch: touch-to-move on top + action deck (no D-pad)
+    case touchPad       // Classic flanking D-pad + A/B/X/Y
     case controllerOnly // Physical gamepad only (no on-screen controls)
 
     var id: String { rawValue }
 
     var label: String {
         switch self {
-        case .touchScreen: return "100% Touch"
-        case .touchPad: return "Touch Pad"
-        case .controllerOnly: return "Controller Only"
+        case .hybrid: return "Hybrid"
+        case .touchScreen: return "Touch"
+        case .touchPad: return "Pad"
+        case .controllerOnly: return "Controller"
         }
     }
 }
@@ -38,38 +40,32 @@ final class EmulatorSession {
     var topHeight: Int = 224
     var bottomScreenKind: EBBottomScreenKind = .companion
     var isFieldIdle = false
+    var isAutoRun = false
     var walkTarget: CGPoint? = nil
 
-    /// Saved input preference — defaults to 100% Touch Screen mode (zero fake controllers).
+    /// Saved input preference — defaults to Hybrid (touch-to-move + bottom-left D-pad + RPG actions).
     var controlMode: ControlMode {
         didSet {
-            UserDefaults.standard.set(controlMode.rawValue, forKey: "EarthboundControlMode")
+            UserDefaults.standard.set(controlMode.rawValue, forKey: "EarthboundControlModeV2")
             gamepad.releaseAll()
         }
     }
 
-    /// Stretches the bottom companion to fill its full display region edge-to-edge (default ON).
-    var fillBottomScreen: Bool {
+    /// When true, places the companion menu on top and the EarthBound game screen on the bottom (right above touch controls).
+    var swapScreens: Bool {
         didSet {
-            UserDefaults.standard.set(fillBottomScreen, forKey: "EarthboundFillBottom")
+            UserDefaults.standard.set(swapScreens, forKey: "EarthboundSwapScreens")
         }
     }
 
-    /// Subtle bottom-left thumb glide zone on the bottom companion screen (auto-hides in battles/menus/keyboard).
-    var showBottomLeftZone: Bool {
-        didSet {
-            UserDefaults.standard.set(showBottomLeftZone, forKey: "EarthboundBottomLeftZone")
-        }
-    }
-
-    /// True when the classic fake SNES D-pad / A-B-X-Y overlay should be shown.
+    /// True when the classic flanking SNES D-pad / A-B-X-Y overlay should be shown.
     var showTouchPad: Bool {
         controlMode == .touchPad && !gamepad.hasPhysicalController
     }
 
-    /// True when the top game screen accepts direct drag-to-walk / tap-to-talk touch gestures.
+    /// True when the top game screen accepts direct touch-to-move / tap-to-talk gestures.
     var directTouchEnabled: Bool {
-        controlMode == .touchScreen
+        controlMode == .hybrid || controlMode == .touchScreen
     }
 
     // Modal triggers driven by the engine or quick menu.
@@ -96,22 +92,13 @@ final class EmulatorSession {
     }
 
     init() {
-        if let raw = UserDefaults.standard.string(forKey: "EarthboundControlMode"),
+        if let raw = UserDefaults.standard.string(forKey: "EarthboundControlModeV2"),
            let saved = ControlMode(rawValue: raw) {
             self.controlMode = saved
         } else {
-            self.controlMode = .touchScreen
+            self.controlMode = .hybrid
         }
-        if UserDefaults.standard.object(forKey: "EarthboundFillBottom") != nil {
-            self.fillBottomScreen = UserDefaults.standard.bool(forKey: "EarthboundFillBottom")
-        } else {
-            self.fillBottomScreen = true
-        }
-        if UserDefaults.standard.object(forKey: "EarthboundBottomLeftZone") != nil {
-            self.showBottomLeftZone = UserDefaults.standard.bool(forKey: "EarthboundBottomLeftZone")
-        } else {
-            self.showBottomLeftZone = true
-        }
+        self.swapScreens = UserDefaults.standard.bool(forKey: "EarthboundSwapScreens")
         self.audio = AudioPlayer(bridge: bridge)
         self.retroAchievements = RetroAchievementsClient(bridge: bridge)
         // Temporary closure replaced right after init via self reference.
@@ -352,6 +339,10 @@ final class EmulatorSession {
         let idle = bridge.isFieldIdle
         if idle != isFieldIdle {
             isFieldIdle = idle
+        }
+        let run = bridge.isAutoRun
+        if run != isAutoRun {
+            isAutoRun = run
         }
         let nextTarget: CGPoint? = bridge.hasWalkTarget
             ? CGPoint(x: bridge.walkTargetNormX, y: bridge.walkTargetNormY)

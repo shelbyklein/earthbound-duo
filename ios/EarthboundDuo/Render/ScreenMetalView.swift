@@ -36,6 +36,9 @@ struct ScreenMetalView: UIViewRepresentable {
             view.onTouch = { [weak coordinator = context.coordinator] point, bounds, action in
                 coordinator?.handleTouch(point: point, in: bounds, action: action)
             }
+            view.onResize = { [weak coordinator = context.coordinator] size in
+                coordinator?.handleBottomResize(size)
+            }
         } else {
             view.isUserInteractionEnabled = false
         }
@@ -44,10 +47,19 @@ struct ScreenMetalView: UIViewRepresentable {
 
     func updateUIView(_ uiView: TouchMTKView, context: Context) {
         context.coordinator.onTouchActivity = onTouchActivity
+        if kind == .bottom {
+            context.coordinator.handleBottomResize(uiView.bounds.size)
+        }
     }
 
     final class TouchMTKView: MTKView {
         var onTouch: ((CGPoint, CGSize, EBTouchAction) -> Void)?
+        var onResize: ((CGSize) -> Void)?
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            onResize?(bounds.size)
+        }
 
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
             guard let t = touches.first else { return }
@@ -94,6 +106,8 @@ struct ScreenMetalView: UIViewRepresentable {
 
         private var texWidth = 0
         private var texHeight = 0
+        private var requestedBottomW = 0
+        private var requestedBottomH = 0
         private var lastUploadedGen: UInt64 = 0
 
         private var currentShift = SIMD2<Int32>(0, 0)
@@ -217,6 +231,31 @@ struct ScreenMetalView: UIViewRepresentable {
                     pixelFormat: .r8Uint, width: width, height: height, mipmapped: false)
                 mDesc.usage = .shaderRead
                 maskTexture = device.makeTexture(descriptor: mDesc)
+            }
+        }
+
+        /// Resizes the bottom companion Canvas to match the exact aspect ratio of its view container
+        /// so pixels stay 100% square with zero black pillars and zero stretching.
+        func handleBottomResize(_ size: CGSize) {
+            guard kind == .bottom, size.width >= 80, size.height >= 80 else { return }
+            let aspect = size.width / size.height
+            let baseAspect: CGFloat = 412.0 / 360.0
+            let rawW: Int
+            let rawH: Int
+            if aspect >= baseAspect {
+                rawH = 360
+                rawW = Int((360.0 * aspect).rounded())
+            } else {
+                rawW = 412
+                rawH = Int((412.0 / aspect).rounded())
+            }
+            // Round to even pixel dimensions and clamp within safe engine bounds.
+            let targetW = max(360, min(740, (rawW / 2) * 2))
+            let targetH = max(320, min(600, (rawH / 2) * 2))
+            if targetW != requestedBottomW || targetH != requestedBottomH {
+                requestedBottomW = targetW
+                requestedBottomH = targetH
+                bridge.setBottomSizeWidth(targetW, height: targetH)
             }
         }
 

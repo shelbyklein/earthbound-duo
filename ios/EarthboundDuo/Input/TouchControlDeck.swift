@@ -2,68 +2,99 @@ import SwiftUI
 import UIKit
 
 /// Dedicated bottom-1/3 touch control deck:
-/// - Left ~44%: smooth Thumb Glide Pad (8-way walking, pull out to sprint — no fake SNES cross).
-/// - Right ~56%: clean RPG action controls (`Menu`, `Run`, `Bike`, hold `FF`, `•••` + generous `Back` and `Talk / OK` pads).
+/// - Top utility row: `Menu`, `Run`, `Bike` (non-compact), hold `FF`, and `•••`.
+/// - Main row:
+///   - In **Hybrid** mode (`showStick == true`): tactile analog thumbstick in the bottom-left area
+///     (full tilt on the open field auto-sprints), and `Back` + warm-gold `Talk / OK` on the right.
+///   - In **Touch** mode (`showStick == false`): generous `Back` and `Talk / OK` pads side by side.
 struct TouchControlDeck: View {
     let compact: Bool
+    let showStick: Bool
+    let isAutoRun: Bool
     let onHoldButton: (EBButton, Bool) -> Void
     let onPulseButton: (EBButton) -> Void
+    let onSwapScreens: () -> Void
     let onOpenMenu: () -> Void
 
     var body: some View {
-        HStack(spacing: compact ? 8 : 12) {
-            // Left: Smooth thumb glide zone
-            BottomLeftMoveZone(
-                onHoldButton: onHoldButton,
-                onPassthroughTap: { _ in }
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .layoutPriority(0.85)
+        VStack(spacing: compact ? 6 : 8) {
+            // Utility pills along the top of the deck
+            HStack(spacing: compact ? 5 : 8) {
+                DeckPillButton("Menu", icon: "line.3.horizontal", active: false) {
+                    onPulseButton(.start)
+                }
+                DeckPillButton("Run", icon: "figure.run", active: isAutoRun) {
+                    onPulseButton(.L)
+                }
+                if !compact {
+                    DeckPillButton("Bike", icon: "bicycle", active: false) {
+                        onPulseButton(.Y)
+                    }
+                }
+                DeckMomentaryButton(title: "FF", accent: false, isCompact: true) { down in
+                    onHoldButton(.R, down)
+                }
+                .frame(width: compact ? 40 : 48)
 
-            // Right: Clean RPG utility pills + generous Back & Talk/OK pads
-            VStack(spacing: compact ? 6 : 8) {
-                HStack(spacing: compact ? 5 : 6) {
-                    DeckPillButton("Menu", icon: "line.3.horizontal") {
-                        onPulseButton(.start)
+                Button {
+                    onSwapScreens()
+                } label: {
+                    Image(systemName: "arrow.up.arrow.down")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(Color(white: 0.85))
+                        .frame(width: compact ? 28 : 34, height: compact ? 26 : 30)
+                        .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Swap Game and Menu")
+
+                Button {
+                    onOpenMenu()
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(Color(white: 0.85))
+                        .frame(width: compact ? 28 : 34, height: compact ? 26 : 30)
+                        .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+            .frame(height: compact ? 26 : 30)
+
+            // Main thumb row — explicit GeometryReader widths so nothing ever collapses
+            GeometryReader { geo in
+                let gap: CGFloat = compact ? 8 : 12
+                if showStick {
+                    let stickColW = max(108, geo.size.width * (compact ? 0.36 : 0.32))
+                    HStack(spacing: gap) {
+                        TouchAnalogStickView(isAutoRun: isAutoRun) { btn, down in
+                            onHoldButton(btn, down)
+                        }
+                        .frame(width: stickColW, height: geo.size.height)
+
+                        HStack(spacing: compact ? 6 : 10) {
+                            DeckMomentaryButton(title: "Back", subtitle: "Cancel", accent: false, isCompact: compact) { down in
+                                onHoldButton(.B, down)
+                            }
+                            DeckMomentaryButton(title: "Talk / OK", subtitle: "Check", accent: true, isCompact: compact) { down in
+                                onHoldButton(.A, down)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                    DeckPillButton("Run", icon: "figure.run") {
-                        onPulseButton(.L)
-                    }
-                    if !compact {
-                        DeckPillButton("Bike", icon: "bicycle") {
-                            onPulseButton(.Y)
+                } else {
+                    HStack(spacing: gap) {
+                        DeckMomentaryButton(title: "Back", subtitle: "Cancel", accent: false, isCompact: compact) { down in
+                            onHoldButton(.B, down)
+                        }
+                        DeckMomentaryButton(title: "Talk / OK", subtitle: "Check", accent: true, isCompact: compact) { down in
+                            onHoldButton(.A, down)
                         }
                     }
-                    DeckMomentaryButton(title: "FF", accent: false, isCompact: true) { down in
-                        onHoldButton(.R, down)
-                    }
-                    .frame(width: compact ? 38 : 44)
-
-                    Button {
-                        onOpenMenu()
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(Color(white: 0.85))
-                            .frame(width: compact ? 28 : 32, height: compact ? 26 : 30)
-                            .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
+                    .frame(width: geo.size.width, height: geo.size.height)
                 }
-                .frame(height: compact ? 26 : 30)
-
-                HStack(spacing: compact ? 8 : 10) {
-                    DeckMomentaryButton(title: "Back", subtitle: "Cancel", accent: false, isCompact: compact) { down in
-                        onHoldButton(.B, down)
-                    }
-                    DeckMomentaryButton(title: "Talk / OK", subtitle: "Check", accent: true, isCompact: compact) { down in
-                        onHoldButton(.A, down)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .layoutPriority(1.15)
         }
         .padding(.horizontal, compact ? 10 : 14)
         .padding(.top, compact ? 8 : 10)
@@ -79,18 +110,241 @@ struct TouchControlDeck: View {
     }
 }
 
+/// Floating-origin tactile analog thumbstick for Hybrid mode.
+/// Anywhere the touch begins inside the bottom-left zone becomes (0, 0) for the X/Y axes.
+/// Walking vs. running is controlled cleanly by the Run toggle (never silently forces sprint).
+struct TouchAnalogStickView: UIViewRepresentable {
+    let isAutoRun: Bool
+    let onChange: (EBButton, Bool) -> Void
+
+    func makeUIView(context: Context) -> AnalogStickUIView {
+        let v = AnalogStickUIView()
+        v.isAutoRun = isAutoRun
+        v.onChange = onChange
+        return v
+    }
+
+    func updateUIView(_ uiView: AnalogStickUIView, context: Context) {
+        if uiView.isAutoRun != isAutoRun {
+            uiView.isAutoRun = isAutoRun
+            uiView.setNeedsDisplay()
+        }
+        uiView.onChange = onChange
+    }
+
+    final class AnalogStickUIView: UIView {
+        var isAutoRun = false
+        var onChange: ((EBButton, Bool) -> Void)?
+
+        private var activeTouch: UITouch?
+        private var stickCenter: CGPoint = .zero   // (0, 0) origin set wherever touchdown lands
+        private var stickOffset: CGPoint = .zero   // normalized (-1..1, -1..1)
+        private var activeDirs: Set<EBButton> = []
+        private let lightHaptic = UIImpactFeedbackGenerator(style: .light)
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            backgroundColor = .clear
+            isMultipleTouchEnabled = false
+        }
+
+        required init?(coder: NSCoder) { fatalError() }
+
+        deinit {
+            for b in activeDirs { onChange?(b, false) }
+        }
+
+        private var wellRadius: CGFloat {
+            max(34, min(bounds.width, bounds.height) * 0.40)
+        }
+
+        private var knobRadius: CGFloat {
+            wellRadius * 0.48
+        }
+
+        private var maxTravel: CGFloat {
+            max(28, wellRadius * 0.85)
+        }
+
+        override func draw(_ rect: CGRect) {
+            guard let ctx = UIGraphicsGetCurrentContext() else { return }
+
+            let gold = UIColor(red: 0.96, green: 0.77, blue: 0.26, alpha: 1.0)
+            let engaged = activeTouch != nil
+            let highlightRun = engaged && isAutoRun
+
+            // Subtle touch zone plate so the active bottom-left area is clear at a glance
+            let plate = UIBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), cornerRadius: 16)
+            UIColor.white.withAlphaComponent(engaged ? 0.06 : 0.04).setFill()
+            plate.fill()
+            UIColor.white.withAlphaComponent(engaged ? 0.16 : 0.10).setStroke()
+            plate.lineWidth = 1.0
+            plate.stroke()
+
+            let cx = engaged ? stickCenter.x : rect.midX
+            let cy = engaged ? stickCenter.y : rect.midY
+            let r = wellRadius
+            let wellRect = CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2)
+
+            // Recessed stick well (centered at touchdown origin while active)
+            ctx.setFillColor(UIColor(red: 0.11, green: 0.12, blue: 0.17, alpha: engaged ? 0.92 : 0.65).cgColor)
+            ctx.fillEllipse(in: wellRect)
+
+            // Outer rim
+            let rimColor = highlightRun
+                ? gold.withAlphaComponent(0.85)
+                : UIColor.white.withAlphaComponent(engaged ? 0.36 : 0.16)
+            ctx.setStrokeColor(rimColor.cgColor)
+            ctx.setLineWidth(highlightRun ? 2.0 : 1.2)
+            ctx.strokeEllipse(in: wellRect.insetBy(dx: 1, dy: 1))
+
+            // Subtle inner cardinal ticks
+            let tickOuter = r - 5
+            let tickInner = r - 10
+            ctx.setStrokeColor(UIColor.white.withAlphaComponent(engaged ? 0.22 : 0.12).cgColor)
+            ctx.setLineWidth(1.2)
+            for angle in [0.0, .pi * 0.5, .pi, .pi * 1.5] as [CGFloat] {
+                ctx.move(to: CGPoint(x: cx + cos(angle) * tickInner, y: cy + sin(angle) * tickInner))
+                ctx.addLine(to: CGPoint(x: cx + cos(angle) * tickOuter, y: cy + sin(angle) * tickOuter))
+            }
+            ctx.strokePath()
+
+            // Thumb cap position
+            let travel = maxTravel
+            let kx = cx + stickOffset.x * travel
+            let ky = cy + stickOffset.y * travel
+            let kr = knobRadius
+
+            // Subtle stalk shadow connecting (0,0) origin to deflected knob
+            if hypot(stickOffset.x, stickOffset.y) > 0.08 {
+                ctx.setStrokeColor(UIColor.black.withAlphaComponent(0.45).cgColor)
+                ctx.setLineWidth(kr * 0.65)
+                ctx.setLineCap(.round)
+                ctx.move(to: CGPoint(x: cx, y: cy))
+                ctx.addLine(to: CGPoint(x: kx, y: ky))
+                ctx.strokePath()
+            }
+
+            // Thumb cap outer body
+            let knobRect = CGRect(x: kx - kr, y: ky - kr, width: kr * 2, height: kr * 2)
+            let capFill = highlightRun
+                ? UIColor(red: 0.28, green: 0.24, blue: 0.14, alpha: 0.98)
+                : UIColor(red: 0.20, green: 0.21, blue: 0.28, alpha: engaged ? 0.98 : 0.72)
+            ctx.setFillColor(capFill.cgColor)
+            ctx.fillEllipse(in: knobRect)
+
+            // Cap rim highlight
+            let capRim = highlightRun
+                ? gold
+                : UIColor.white.withAlphaComponent(engaged ? 0.58 : 0.22)
+            ctx.setStrokeColor(capRim.cgColor)
+            ctx.setLineWidth(highlightRun ? 2.0 : 1.4)
+            ctx.strokeEllipse(in: knobRect.insetBy(dx: 0.8, dy: 0.8))
+
+            // Concave thumb dimple ring inside the cap
+            let innerR = kr * 0.62
+            let innerRect = CGRect(x: kx - innerR, y: ky - innerR, width: innerR * 2, height: innerR * 2)
+            ctx.setFillColor(UIColor(white: 0.07, alpha: 0.45).cgColor)
+            ctx.fillEllipse(in: innerRect)
+            ctx.setStrokeColor(UIColor.white.withAlphaComponent(0.10).cgColor)
+            ctx.setLineWidth(1.0)
+            ctx.strokeEllipse(in: innerRect)
+        }
+
+        private func updateStick(for point: CGPoint?) {
+            var nextDirs: Set<EBButton> = []
+
+            if let p = point {
+                var dx = p.x - stickCenter.x
+                var dy = p.y - stickCenter.y
+                let travel = max(1, maxTravel)
+                var rawDist = hypot(dx, dy)
+
+                // Gently drag (0, 0) origin along if thumb stretches far past the rim so reversing is instant
+                let followLimit = travel + 22
+                if rawDist > followLimit {
+                    let pull = rawDist - followLimit
+                    stickCenter.x = max(12, min(bounds.width - 12, stickCenter.x + (dx / rawDist) * pull))
+                    stickCenter.y = max(12, min(bounds.height - 12, stickCenter.y + (dy / rawDist) * pull))
+                    dx = p.x - stickCenter.x
+                    dy = p.y - stickCenter.y
+                    rawDist = hypot(dx, dy)
+                }
+
+                let normDist = min(1.0, rawDist / travel)
+                if rawDist > 0.1 {
+                    stickOffset = CGPoint(x: (dx / rawDist) * normDist, y: (dy / rawDist) * normDist)
+                } else {
+                    stickOffset = .zero
+                }
+
+                // Tight 18% deadzone (~7-9 pt) from touchdown (0,0) for crisp 8-way control
+                if normDist >= 0.18 {
+                    let angle = atan2(dy, dx)
+                    if angle > -2.7489 && angle < -0.3927 { nextDirs.insert(.up) }
+                    if angle > 0.3927 && angle < 2.7489 { nextDirs.insert(.down) }
+                    if abs(angle) < 1.1781 { nextDirs.insert(.right) }
+                    if abs(angle) > 1.9635 { nextDirs.insert(.left) }
+                }
+            } else {
+                stickOffset = .zero
+            }
+
+            let removed = activeDirs.subtracting(nextDirs)
+            let added = nextDirs.subtracting(activeDirs)
+            for b in removed { onChange?(b, false) }
+            for b in added { onChange?(b, true) }
+            if !added.isEmpty && activeDirs.isEmpty {
+                lightHaptic.impactOccurred(intensity: 0.35)
+            }
+            activeDirs = nextDirs
+            setNeedsDisplay()
+        }
+
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+            guard activeTouch == nil, let t = touches.first else { return }
+            activeTouch = t
+            let p = t.location(in: self)
+            // Touchdown point becomes (0, 0) immediately — zero unintended drift on contact.
+            stickCenter = p
+            stickOffset = .zero
+            lightHaptic.prepare()
+            setNeedsDisplay()
+        }
+
+        override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+            guard let t = activeTouch, touches.contains(t) else { return }
+            updateStick(for: t.location(in: self))
+        }
+
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+            guard let t = activeTouch, touches.contains(t) else { return }
+            activeTouch = nil
+            updateStick(for: nil)
+        }
+
+        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+            activeTouch = nil
+            updateStick(for: nil)
+        }
+    }
+}
+
 private struct DeckPillButton: View {
     let title: String
     let icon: String
+    let active: Bool
     let action: () -> Void
 
-    init(_ title: String, icon: String, action: @escaping () -> Void) {
+    init(_ title: String, icon: String, active: Bool = false, action: @escaping () -> Void) {
         self.title = title
         self.icon = icon
+        self.active = active
         self.action = action
     }
 
     var body: some View {
+        let gold = Color(red: 0.96, green: 0.77, blue: 0.26)
         Button {
             action()
         } label: {
@@ -101,12 +355,13 @@ private struct DeckPillButton: View {
                     .font(.system(size: 11, weight: .semibold))
                     .lineLimit(1)
             }
-            .foregroundStyle(Color(white: 0.90))
+            .foregroundStyle(active ? Color.black : Color(white: 0.90))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(active ? gold : Color.white.opacity(0.10),
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(Color.white.opacity(0.14), lineWidth: 0.8)
+                    .stroke(active ? gold : Color.white.opacity(0.14), lineWidth: 0.8)
             )
         }
         .buttonStyle(.plain)
@@ -161,6 +416,11 @@ struct DeckMomentaryButton: UIViewRepresentable {
 
         required init?(coder: NSCoder) { fatalError() }
 
+        deinit {
+            pendingRelease?.cancel()
+            if isDown { onChange?(false) }
+        }
+
         override func draw(_ rect: CGRect) {
             let corner: CGFloat = subtitle == nil ? 8 : 16
             let path = UIBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), cornerRadius: corner)
@@ -186,7 +446,7 @@ struct DeckMomentaryButton: UIViewRepresentable {
             path.lineWidth = isDown ? 1.8 : 1.1
             path.stroke()
 
-            let titleFont = UIFont.systemFont(ofSize: subtitle == nil ? 11 : (isCompact ? 15 : 17), weight: .bold)
+            let titleFont = UIFont.systemFont(ofSize: subtitle == nil ? 11 : (isCompact ? 14 : 17), weight: .bold)
             let titleAttrs: [NSAttributedString.Key: Any] = [.font: titleFont, .foregroundColor: fg]
             let titleStr = title as NSString
             let tSize = titleStr.size(withAttributes: titleAttrs)

@@ -60,11 +60,19 @@ class Engine {
   // R1 held (modern controls): the frontend runs extra game frames per refresh.
   // also while Equip / bicycle automation runs: its menus are hidden, so finish it fast
   bool fastForward() const { return fastForward_ || !equipSteps_.empty(); }
+  bool autoRun() const { return autoRun_; }
   // Test builds: the last judder recorded (see watchJudder), once.
   std::string takeJudderNote() { std::string s = judderLog_; judderLog_.clear(); return s; }
   const uint32_t* bottomPixels() const { return canvas_.data(); }
-  int bottomW() const { return kBottomW; }
-  int bottomH() const { return kBottomH; }
+  int bottomW() const { return canvas_.w(); }
+  int bottomH() const { return canvas_.h(); }
+  void setBottomSize(int w, int h) {
+    if (w < 360) w = 360;
+    if (w > 760) w = 760;
+    if (h < 320) h = 320;
+    if (h > 620) h = 620;
+    if (canvas_.w() != w || canvas_.h() != h) canvas_ = Canvas(w, h);
+  }
 
   // Audio: interleaved stereo for the frame just run (sampleRate / 60 frames).
   void audio(int16_t* out, int frames);

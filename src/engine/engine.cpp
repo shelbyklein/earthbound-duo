@@ -248,7 +248,7 @@ void Engine::updateRunning() {
   bool sandwich = ram[0x9E3C] | ram[0x9E3D];
   if ((running_ || autoRun_) && ui_.settings().modernControls && fieldVisible() && !sandwich) {
     if (ram[0x9840] == 0) { ram[0x9840] = 3; runSet_ = true; }
-  } else if (runSet_) {
+  } else if (runSet_ || (!sandwich && ram[0x9840] == 3)) {
     if (ram[0x9840] == 3 && !sandwich) ram[0x9840] = 0;
     runSet_ = false;
   }

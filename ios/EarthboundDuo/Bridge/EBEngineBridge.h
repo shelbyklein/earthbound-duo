@@ -92,6 +92,7 @@ typedef void (^EBBottomFrameBlock)(const uint32_t *pixels,
 @property (nonatomic, readonly) NSInteger bottomHeight;
 @property (nonatomic, readonly) EBBottomScreenKind currentBottomScreen;
 @property (nonatomic, readonly) BOOL isFieldIdle;
+@property (nonatomic, readonly) BOOL isAutoRun;
 @property (nonatomic, readonly) BOOL hasWalkTarget;
 @property (nonatomic, readonly) CGFloat walkTargetNormX;
 @property (nonatomic, readonly) CGFloat walkTargetNormY;
@@ -118,6 +119,7 @@ typedef void (^EBBottomFrameBlock)(const uint32_t *pixels,
 - (void)setFollowFingerNormX:(CGFloat)nx y:(CGFloat)ny;
 - (void)clearWalkTarget;
 - (void)setBottomDimmed:(BOOL)dimmed;
+- (void)setBottomSizeWidth:(NSInteger)width height:(NSInteger)height;
 - (void)setDebugTools:(BOOL)enabled;
 
 /// Lock-free real-time audio pull (called on AVAudioSourceNode render thread).

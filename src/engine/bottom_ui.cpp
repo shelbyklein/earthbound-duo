@@ -1743,7 +1743,7 @@ void BottomUI::drawParty(Canvas& c, uint64_t frame) {
     return;
   }
   if (selMember_ >= n) selMember_ = 0;
-  const int cw = 100, ch = 78, gap = 3;
+  const int gap = 3, cw = (c.w() - 4 - 3 * gap) / 4, ch = 78;
   // Followers take the empty slots while they fit; once fighters and followers are more than
   // four, the followers move to a row of small tiles under the slots.
   bool miniRow = n + (int)guests.size() > 4;
@@ -1845,14 +1845,15 @@ void BottomUI::drawParty(Canvas& c, uint64_t frame) {
   c.fill(106, y0 + 40, 1, 7 * row, col::dim);
   c.text(114, y0 + 38, "Goods", col::dim);
   int count = 0;
+  int gCol = std::max(146, (c.w() - 122) / 2);
   for (int i = 0; i < kInvSlots; i++) {
     if (!ci.items[i]) continue;
-    int cx = 114 + (count / 7) * 146, cy = y0 + 52 + (count % 7) * row;
+    int cx = 114 + (count / 7) * gCol, cy = y0 + 52 + (count % 7) * row;
     bool eq = false;
     for (uint8_t e : ci.equip) if (e == i + 1) eq = true;
     if (eq) c.text(cx, cy, "E", col::ok);
     c.blit(itemIcon(g_, ci.items[i]), cx + 9, cy - 2);
-    c.setClip(0, 0, cx + 144, c.h());   // long names stay inside their column
+    c.setClip(0, 0, cx + gCol - 2, c.h());   // long names stay inside their column
     c.text(cx + 28, cy, g_.itemName(ci.items[i]), col::text);
     c.resetClip();
     count++;
@@ -1924,7 +1925,7 @@ void BottomUI::drawGoods(Canvas& c, uint64_t frame) {
   }
   if (selMember_ >= n) selMember_ = 0;
   // member chips: walking sprite, name, slots used
-  const int cw = 100, chH = 38;
+  const int cw = (c.w() - 4 - 9) / 4, chH = 38;
   for (int i = 0; i < 4; i++) {
     int x = 2 + i * (cw + 3), y = kContentY;
     bool sel = i == selMember_ && i < n;

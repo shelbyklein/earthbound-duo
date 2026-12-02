@@ -156,11 +156,14 @@ void screenShift(int which, int &dx, int &dy) {
     std::atomic<bool> _loginReq;
     std::atomic<int> _screenKind;
     std::atomic<bool> _fieldIdle;
+    std::atomic<bool> _autoRun;
     std::atomic<bool> _hasWalkTarget;
     std::atomic<float> _walkTargetNormX;
     std::atomic<float> _walkTargetNormY;
     std::atomic<int> _topW;
     std::atomic<int> _topH;
+    std::atomic<int> _bottomW;
+    std::atomic<int> _bottomH;
 
     // 60 Hz closed-loop touch-to-move navigator state (guarded by _engineLock)
     int _walkMode;            // 0 = none, 1 = walk to world target, 2 = follow finger on screen
@@ -190,11 +193,14 @@ void screenShift(int which, int &dx, int &dy) {
         _loginReq.store(false);
         _screenKind.store(0);
         _fieldIdle.store(false);
+        _autoRun.store(false);
         _hasWalkTarget.store(false);
         _walkTargetNormX.store(0.5f);
         _walkTargetNormY.store(0.5f);
         _topW.store(400);
         _topH.store(224);
+        _bottomW.store(ebt::kBottomW);
+        _bottomH.store(ebt::kBottomH);
         _walkMode = 0;
         _walkTargetWorldX = 0;
         _walkTargetWorldY = 0;
@@ -230,11 +236,11 @@ void screenShift(int which, int &dx, int &dy) {
 }
 
 - (NSInteger)bottomWidth {
-    return ebt::kBottomW;
+    return _bottomW.load(std::memory_order_relaxed);
 }
 
 - (NSInteger)bottomHeight {
-    return ebt::kBottomH;
+    return _bottomH.load(std::memory_order_relaxed);
 }
 
 - (EBBottomScreenKind)currentBottomScreen {
@@ -243,6 +249,10 @@ void screenShift(int which, int &dx, int &dy) {
 
 - (BOOL)isFieldIdle {
     return _fieldIdle.load(std::memory_order_relaxed);
+}
+
+- (BOOL)isAutoRun {
+    return _autoRun.load(std::memory_order_relaxed);
 }
 
 - (BOOL)hasWalkTarget {
@@ -288,10 +298,16 @@ void screenShift(int which, int &dx, int &dy) {
         }
         ok = _engine->loadRom(data.data(), data.size(), [saveDir fileSystemRepresentation]);
         if (ok) {
+            int bw = _bottomW.load(std::memory_order_relaxed);
+            int bh = _bottomH.load(std::memory_order_relaxed);
+            _engine->setBottomSize(bw, bh);
+            _bottomW.store(_engine->bottomW(), std::memory_order_relaxed);
+            _bottomH.store(_engine->bottomH(), std::memory_order_relaxed);
             _topW.store(_engine->topW(), std::memory_order_relaxed);
             _topH.store(_engine->topH(), std::memory_order_relaxed);
             _screenKind.store(static_cast<int>(_engine->ui().screen()), std::memory_order_relaxed);
             _fieldIdle.store(_engine->fieldIdleNow(), std::memory_order_relaxed);
+            _autoRun.store(_engine->autoRun(), std::memory_order_relaxed);
         } else {
             _engine.reset();
         }
@@ -365,6 +381,7 @@ void screenShift(int which, int &dx, int &dy) {
     }
     if (_engine) {
         _engine->setButton(static_cast<int>(button), pressed);
+        _autoRun.store(_engine->autoRun(), std::memory_order_relaxed);
     }
 }
 
@@ -472,7 +489,7 @@ void screenShift(int which, int &dx, int &dy) {
             _stuckRefY = py;
             _stuckFrames = 0;
         }
-        allowSprint = dist > 56.0f;
+        allowSprint = false;
     } else if (_walkMode == 2) {
         dx = _followScreenX - static_cast<float>(nessSX);
         dy = _followScreenY - static_cast<float>(nessSY);
@@ -482,7 +499,7 @@ void screenShift(int which, int &dx, int &dy) {
             [self applyNavLockedUp:false down:false left:false right:false sprint:false];
             return;
         }
-        allowSprint = dist > 78.0f;
+        allowSprint = false;
     }
 
     float ax = std::fabs(dx);
@@ -563,6 +580,19 @@ void screenShift(int which, int &dx, int &dy) {
 
 - (void)setBottomDimmed:(BOOL)dimmed {
     _bottomDim.store(dimmed, std::memory_order_release);
+}
+
+- (void)setBottomSizeWidth:(NSInteger)width height:(NSInteger)height {
+    int w = std::clamp(static_cast<int>(width), 360, 760);
+    int h = std::clamp(static_cast<int>(height), 320, 620);
+    _bottomW.store(w, std::memory_order_relaxed);
+    _bottomH.store(h, std::memory_order_relaxed);
+    std::lock_guard<std::mutex> g(_engineLock);
+    if (_engine) {
+        _engine->setBottomSize(w, h);
+        _bottomW.store(_engine->bottomW(), std::memory_order_relaxed);
+        _bottomH.store(_engine->bottomH(), std::memory_order_relaxed);
+    }
 }
 
 - (void)setDebugTools:(BOOL)enabled {
@@ -825,6 +855,7 @@ void screenShift(int which, int &dx, int &dy) {
             _topH.store(th, std::memory_order_relaxed);
             _screenKind.store(static_cast<int>(_engine->ui().screen()), std::memory_order_relaxed);
             _fieldIdle.store(_engine->fieldIdleNow(), std::memory_order_relaxed);
+            _autoRun.store(_engine->autoRun(), std::memory_order_relaxed);
 
             int tox = 0, toy = 0;
             screenShift(0, tox, toy);
