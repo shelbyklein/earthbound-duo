@@ -1515,6 +1515,7 @@ void BottomUI::drawItemCard(Canvas& c, int x, int y, int w, int h, int id) {
   if (!id) return;
   ItemInfo it = g_.itemInfo(id);
   c.blit(itemIcon(g_, id), x + 8, y + 8, 2);
+  c.setClip(x + 46, y + 2, x + w - 4, y + 60);
   c.text(x + 48, y + 5, g_.itemName(id), kCursor);
   int slot = it.type == 0x10 || it.type == 0x11 ? 0 : it.type == 0x14 ? 1 : it.type == 0x18 ? 2 : it.type == 0x1C ? 3 : -1;
   std::string line = itemKind(it);
@@ -1536,9 +1537,10 @@ void BottomUI::drawItemCard(Canvas& c, int x, int y, int w, int h, int id) {
       int cur = ci.equip[slot] ? ci.items[ci.equip[slot] - 1] : 0;
       int d = it.strength - (cur ? g_.itemInfo(cur).strength : 0);
       std::string t = cur == id ? "worn" : d == 0 ? "=" : fmt("%+d", d);
-      px = c.text(px, py + 4, t, cur == id ? col::dim : d > 0 ? col::ok : d < 0 ? col::hpLow : col::dim) + 10;
+      px = c.text(px, py + 4, t, cur == id ? col::dim : d > 0 ? col::ok : d < 0 ? col::hpLow : col::dim) + 8;
     } else px += 4;
   }
+  c.resetClip();
   std::string help = g_.itemHelp(id);
   if (!help.empty()) {
     c.setClip(x + 4, y, x + w - 4, y + h - 3);
@@ -3500,9 +3502,72 @@ void BottomUI::drawList(Canvas& c, bool items) {
   int sel = items ? itemSel_ : enemySel_;
   if (items && sel > 0 && !t_.itemGroupHeld(g_, sel)) sel = itemSel_ = 0;
   if (!items && sel > 0 && !t_.enemiesSeen[sel] && !met(sel)) sel = enemySel_ = 0;
-  if (sel > 0) {
+
+  const bool twoCol = c.w() >= 460;
+  int gridX = 2;
+  int gridW = c.w() - 4;
+  int gridBottom = bottom;
+
+  if (twoCol) {
+    // Two-column layout: scrollable icon grid on the left, full-height detail card on the right.
+    gridW = (c.w() - 7) * 58 / 100;
+    int cardX = gridX + gridW + 3;
+    int cardW = c.w() - 2 - cardX;
+    int cardH = bottom - top;
+    if (sel > 0) {
+      if (items) {
+        drawItemCard(c, cardX, top, cardW, cardH, sel);
+      } else {
+        c.panel(cardX, top, cardW, cardH, col::panelHi, col::accent);
+        auto f = t_.fought.find(sel);
+        int times = f == t_.fought.end() ? 0 : f->second;
+        std::string tf = times == 1 ? "Fought once" : fmt("Fought %d times", times);
+        c.setClip(cardX + 4, top + 2, cardX + cardW - 4, top + cardH - 3);
+        c.text(cardX + 10, top + 6, g_.enemyName(sel), col::accent);
+        c.text(cardX + 10, top + 21, tf, col::dim);
+        int boxY = top + 38;
+        c.panel(cardX + 10, boxY, 54, 64, 0x6a6490, 0x8a84b0);
+        if (t_.enemiesSeen[sel]) {
+          EnemyInfo e = g_.enemyInfo(sel);
+          c.blitFit(enemyLook(sel), cardX + 11, boxY, 52, 62);
+          struct S { const char* k; long v; } st[] = {
+              {"HP", e.hp}, {"PP", e.pp}, {"Off", e.offense}, {"Def", e.defense},
+              {"Spd", e.speed}, {"EXP", (long)e.exp}, {"Money", e.money}
+          };
+          int sx0 = cardX + 70;
+          int sw = cardX + cardW - 8 - sx0;
+          for (int i = 0; i < 4; i++) {
+            int sy = boxY + 1 + i * 16;
+            c.text(sx0, sy, st[i].k, col::dim);
+            std::string v = fmt("%ld", st[i].v);
+            c.text(sx0 + sw - c.textWidth(v), sy, v, col::text);
+          }
+          int ry = boxY + 70;
+          int fullW = cardW - 20;
+          for (int i = 4; i < 7; i++) {
+            int sy = ry + (i - 4) * 16;
+            c.text(cardX + 10, sy, st[i].k, col::dim);
+            std::string v = i == 6 ? fmt("$%ld", st[i].v) : fmt("%ld", st[i].v);
+            c.text(cardX + 10 + fullW - c.textWidth(v), sy, v, col::text);
+          }
+          std::string drop = g_.itemIsReal(e.drop) ? "May drop: " + g_.itemName(e.drop) : std::string("Drops nothing");
+          c.textWrap(cardX + 10, ry + 52, fullW, drop, g_.itemIsReal(e.drop) ? col::text : col::dim, true, 13);
+        } else {
+          c.blitFit(enemyLook(sel), cardX + 11, boxY, 52, 62, 0x141020);
+          c.textWrap(cardX + 70, boxY + 4, cardW - 80, "Defeat it once to learn its HP, stats and what it may drop.", col::dim, true, 13);
+        }
+        c.resetClip();
+      }
+    } else {
+      c.panel(cardX, top, cardW, cardH, kWin, col::border);
+      std::string hint = items
+          ? "Tap a found item to see what it does."
+          : "Tap an enemy to inspect its stats and drops.";
+      c.textWrap(cardX + 14, top + cardH / 2 - 14, cardW - 28, hint, col::dim, true, 14);
+    }
+  } else if (sel > 0) {
     int ch = items ? 112 : 92, cy = bottom - ch;
-    bottom = cy - 3;
+    gridBottom = cy - 3;
     if (items) drawItemCard(c, 2, cy, c.w() - 4, ch, sel);
     else {
       c.panel(2, cy, c.w() - 4, ch, col::panelHi, col::accent);
@@ -3531,8 +3596,9 @@ void BottomUI::drawList(Canvas& c, bool items) {
       }
     }
   }
-  c.panel(2, top, c.w() - 4, bottom - top, col::panel, col::border);
-  c.setClip(4, top + 2, c.w() - 4, bottom - 2);
+
+  c.panel(gridX, top, gridW, gridBottom - top, col::panel, col::border);
+  c.setClip(gridX + 2, top + 2, gridX + gridW - 2, gridBottom - 2);
   int& sc = listScroll_[idx];
   int total = items ? kNumItems : kNumEnemies, selY = -1, selH = 0;
   int cy = 0;   // content height so far (before scrolling)
@@ -3553,12 +3619,12 @@ void BottomUI::drawList(Canvas& c, bool items) {
   }
   // One grid section: items, or enemies of one kind (bosses get fewer, bigger squares).
   auto section = [&](int cols, int pass, const char* title) {
-    const int tw = (c.w() - 12) / cols, th = tw;
+    const int tw = (gridW - 8) / cols, th = tw;
     if (title) {
       int y = top + 4 + cy - sc;
-      if (y + 16 > top && y < bottom) {
-        c.text(8, y + 1, title, col::accent);
-        c.fill(8 + c.textWidth(title) + 6, y + 8, c.w() - 22 - c.textWidth(title), 1, 0x3a3458);
+      if (y + 16 > top && y < gridBottom) {
+        c.text(gridX + 6, y + 1, title, col::accent);
+        c.fill(gridX + 6 + c.textWidth(title) + 6, y + 8, gridW - 18 - c.textWidth(title), 1, 0x3a3458);
       }
       cy += 18;
     }
@@ -3566,10 +3632,10 @@ void BottomUI::drawList(Canvas& c, bool items) {
     for (int i = 1; i < total; i++) {
       bool real = items ? t_.itemListed(g_, i) : g_.enemyIsReal(i) && (int)g_.enemyIsBoss(i) == pass && rep[i] == i && t_.kindListed(g_, i);
       if (!real) continue;
-      int x = 6 + (n % cols) * tw, y = top + 4 + cy + (n / cols) * th - sc;
+      int x = gridX + 4 + (n % cols) * tw, y = top + 4 + cy + (n / cols) * th - sc;
       if (i == sel) { selY = cy + (n / cols) * th; selH = th; }
       n++;
-      if (y + th <= top || y >= bottom) continue;
+      if (y + th <= top || y >= gridBottom) continue;
       bool have = items ? t_.itemGroupHeld(g_, i) : t_.kindDone(g_, i);   // (met counts for one that can vanish)
       bool shadow = !items && !have && met(i);
       bool on = i == sel;
@@ -3583,15 +3649,15 @@ void BottomUI::drawList(Canvas& c, bool items) {
         c.text(x + (tw - c.textWidth(q, 2)) / 2, y + (th - 24) / 2, q, 0x3a3458, 2);
       }
       if (!items) c.text(x + 5, y + 3, fmt("%d", n), have ? 0xf7f7f7 : 0x5a547a);
-      if ((have || shadow) && y >= top - th / 2 && y + th / 2 < bottom) hit(x, std::max(y, top), tw, th, items ? HItemCell : HEnemy, i);
+      if ((have || shadow) && y >= top - th / 2 && y + th / 2 < gridBottom) hit(x, std::max(y, top), tw, th, items ? HItemCell : HEnemy, i);
     }
     cy += ((n + cols - 1) / cols) * th + (items ? 0 : 6);
   };
-  if (items) section(10, 0, nullptr);
-  else { section(6, 0, "Enemies"); section(4, 1, "Bosses"); }
-  listMax_[idx] = std::max(0, cy + 8 - (bottom - top));
+  if (items) section(twoCol ? 7 : 10, 0, nullptr);
+  else { section(twoCol ? 5 : 6, 0, "Enemies"); section(4, 1, "Bosses"); }
+  listMax_[idx] = std::max(0, cy + 8 - (gridBottom - top));
   // Opened from a pop-up: bring its entry into the middle of the view.
-  if (showSel_ && selY >= 0) { sc = selY + selH / 2 - (bottom - top) / 2; showSel_ = false; }
+  if (showSel_ && selY >= 0) { sc = selY + selH / 2 - (gridBottom - top) / 2; showSel_ = false; }
   sc = std::clamp(sc, 0, listMax_[idx]);
   c.resetClip();
 }

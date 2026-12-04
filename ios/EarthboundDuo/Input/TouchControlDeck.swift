@@ -480,8 +480,8 @@ struct DeckMomentaryButton: UIViewRepresentable {
                 : (isDown ? EBTheme.hexBorder : EBTheme.hexDim)
 
             var c = EBPixelCanvas(width: pw, height: ph)
-            let customRadius: Int? = rounded ? max(16, min(26, min(pw, ph) / 3)) : nil
-            c.panel(0, 0, pw, ph, bg: fillHex, border: borderHex, doubleEdge: false, cornerRadius: customRadius)
+            let brRadius: Int? = rounded ? max(18, min(26, min(pw, ph) / 2)) : nil
+            c.panel(0, 0, pw, ph, bg: fillHex, border: borderHex, doubleEdge: false, bottomRightRadius: brRadius)
 
             let font = EBPixelFont.shared
             let canDouble = ph >= 32 && (font.measure(title, scale: 2) + 12) <= pw

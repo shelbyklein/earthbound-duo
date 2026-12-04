@@ -319,18 +319,46 @@ struct EBPixelCanvas {
 
     /// Exact port of `ebt::Canvas::roundFill` from `src/engine/canvas.cpp` — genuine stepped pixel corners.
     mutating func roundFill(_ x: Int, _ y: Int, _ w: Int, _ h: Int, r rawR: Int, color: UInt32, alpha: UInt8 = 255) {
-        let r = min(rawR, min(w / 2, h / 2))
-        if r <= 0 {
+        roundFillCorners(x, y, w, h, tl: rawR, tr: rawR, bl: rawR, br: rawR, color: color, alpha: alpha)
+    }
+
+    /// Stepped-pixel filled rounded rectangle with independent corner radii (TL, TR, BL, BR).
+    mutating func roundFillCorners(
+        _ x: Int,
+        _ y: Int,
+        _ w: Int,
+        _ h: Int,
+        tl rawTL: Int,
+        tr rawTR: Int,
+        bl rawBL: Int,
+        br rawBR: Int,
+        color: UInt32,
+        alpha: UInt8 = 255
+    ) {
+        guard w > 0, h > 0 else { return }
+        let maxR = min(w / 2, h / 2)
+        let tl = max(0, min(rawTL, maxR))
+        let tr = max(0, min(rawTR, maxR))
+        let bl = max(0, min(rawBL, maxR))
+        let br = max(0, min(rawBR, maxR))
+        if tl == 0 && tr == 0 && bl == 0 && br == 0 {
             fill(x, y, w, h, color: color, alpha: alpha)
             return
         }
-        for i in 0..<r {
+        func cornerInset(r: Int, i: Int) -> Int {
+            guard r > 0, i >= 0, i < r else { return 0 }
             let d = Double(r - i) - 0.5
-            let inset = r - Int(Foundation.lround(sqrt(Double(r * r) - d * d)))
-            fill(x + inset, y + i, w - 2 * inset, 1, color: color, alpha: alpha)
-            fill(x + inset, y + h - 1 - i, w - 2 * inset, 1, color: color, alpha: alpha)
+            return r - Int(Foundation.lround(sqrt(Double(r * r) - d * d)))
         }
-        fill(x, y + r, w, h - 2 * r, color: color, alpha: alpha)
+        for row in 0..<h {
+            let fromBottom = h - 1 - row
+            let leftInset = max(cornerInset(r: tl, i: row), cornerInset(r: bl, i: fromBottom))
+            let rightInset = max(cornerInset(r: tr, i: row), cornerInset(r: br, i: fromBottom))
+            let spanW = w - leftInset - rightInset
+            if spanW > 0 {
+                fill(x + leftInset, y + row, spanW, 1, color: color, alpha: alpha)
+            }
+        }
     }
 
     /// Authentic EarthBound stepped-pixel RPG window panel (dark outer rim + cream/gold pixel border + dark inner edge + purple fill).
@@ -343,18 +371,36 @@ struct EBPixelCanvas {
         border: UInt32,
         outer: UInt32 = EBTheme.hexBarBg,
         doubleEdge: Bool = true,
-        cornerRadius: Int? = nil
+        cornerRadius: Int? = nil,
+        bottomRightRadius: Int? = nil
     ) {
         let r = cornerRadius.map { min($0, min(w, h) / 2) } ?? min(5, min(w, h) / 3)
-        roundFill(x, y, w, h, r: r, color: outer)
+        let br = bottomRightRadius.map { min($0, min(w, h) / 2) } ?? r
+        roundFillCorners(x, y, w, h, tl: r, tr: r, bl: r, br: br, color: outer)
         if w > 2, h > 2 {
-            roundFill(x + 1, y + 1, w - 2, h - 2, r: max(1, r - 1), color: border)
+            roundFillCorners(
+                x + 1, y + 1, w - 2, h - 2,
+                tl: max(1, r - 1), tr: max(1, r - 1), bl: max(1, r - 1), br: max(1, br - 1),
+                color: border
+            )
         }
         if doubleEdge, w > 6, h > 6 {
-            roundFill(x + 2, y + 2, w - 4, h - 4, r: max(1, r - 2), color: outer)
-            roundFill(x + 3, y + 3, w - 6, h - 6, r: max(1, r - 3), color: bg)
+            roundFillCorners(
+                x + 2, y + 2, w - 4, h - 4,
+                tl: max(1, r - 2), tr: max(1, r - 2), bl: max(1, r - 2), br: max(1, br - 2),
+                color: outer
+            )
+            roundFillCorners(
+                x + 3, y + 3, w - 6, h - 6,
+                tl: max(1, r - 3), tr: max(1, r - 3), bl: max(1, r - 3), br: max(1, br - 3),
+                color: bg
+            )
         } else if w > 4, h > 4 {
-            roundFill(x + 2, y + 2, w - 4, h - 4, r: max(1, r - 2), color: bg)
+            roundFillCorners(
+                x + 2, y + 2, w - 4, h - 4,
+                tl: max(1, r - 2), tr: max(1, r - 2), bl: max(1, r - 2), br: max(1, br - 2),
+                color: bg
+            )
         }
     }
 
