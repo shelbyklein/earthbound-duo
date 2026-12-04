@@ -59,6 +59,7 @@ struct Snes {
   // misc
   bool fastMem;
   bool overclock;   // eb-thor: faster CPU, no game slowdown (not part of save states)
+  double apuSpeed;  // eb-duo: APU clock scale (1.0 normal; 1/N during N-x fast-forward for steady 1x music; not part of save states)
   uint8_t openBus;
   // eb-thor: optional debug/patch hooks (not part of save states)
   void (*writeHook)(Snes* snes, uint32_t adr, uint8_t val);            // CPU bus writes
@@ -71,6 +72,7 @@ void snes_free(Snes* snes);
 void snes_reset(Snes* snes, bool hard);
 void snes_handleState(Snes* snes, StateHandler* sh);
 void snes_runFrame(Snes* snes);
+void snes_runApuFrames(Snes* snes, double frames);
 // used by dma, cpu
 void snes_runCycles(Snes* snes, int cycles);
 void snes_syncCycles(Snes* snes, bool start, int syncCycles);

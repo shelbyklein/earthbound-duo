@@ -159,7 +159,7 @@ struct RootView: View {
             let lowerH = size.height - duoHingeGap - upperH
             gameW = size.width
             if session.swapScreens {
-                let deckH = showBottomTouchDeck ? round(lowerH / 3.0) : 0
+                let deckH = showBottomTouchDeck ? round(min(152, max(126, lowerH * 0.30))) : 0
                 gameH = max(120, lowerH - deckH)
             } else {
                 gameH = max(120, upperH - topInset - stripH)
@@ -198,13 +198,17 @@ struct RootView: View {
         )
 
         if session.swapScreens {
-            // Companion fills the upper rounded screen; lower rounded screen holds Game + Deck.
+            // Companion (+ utility bar above it) fills the upper rounded screen; lower rounded screen holds Game + Deck.
             VStack(spacing: 0) {
                 VStack(spacing: 0) {
+                    if showBottomTouchDeck {
+                        utilityBarView(compact: false, topPad: max(8, topInset + 4))
+                            .frame(width: size.width)
+                    }
                     ZStack {
                         EBTheme.bg
                         bottomScreenView
-                            .padding(.top, topInset)
+                            .padding(.top, showBottomTouchDeck ? 0 : topInset)
                             .padding(.bottom, 6)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
@@ -225,7 +229,7 @@ struct RootView: View {
             .background(Color.black)
         } else {
             // Game fills the upper rounded screen at its exact square-pixel aspect ratio;
-            // lower rounded screen holds full-bleed Companion + pixelated touch control deck.
+            // lower rounded screen holds utility bar above full-bleed Companion + pixelated thumb control deck.
             VStack(spacing: 0) {
                 VStack(spacing: 0) {
                     topScreenContainer
@@ -243,7 +247,7 @@ struct RootView: View {
                 Color.black
                     .frame(width: size.width, height: duoHingeGap)
 
-                bottomPaneContainer(size: CGSize(width: size.width, height: lowerH), compact: false, topPad: 6)
+                bottomPaneContainer(size: CGSize(width: size.width, height: lowerH), compact: false, topPad: 10)
                     .clipShape(lowerClip)
             }
             .background(Color.black)
@@ -253,7 +257,7 @@ struct RootView: View {
     @ViewBuilder
     private func swappedLowerGamePane(size: CGSize, compact: Bool) -> some View {
         if showBottomTouchDeck {
-            let deckH = round(size.height / 3.0)
+            let deckH = round(min(152, max(126, size.height * 0.30)))
             let gameH = max(120, size.height - deckH)
             VStack(spacing: 0) {
                 topScreenContainer
@@ -285,15 +289,12 @@ struct RootView: View {
     }
 
     @ViewBuilder
-    private func deckView(compact: Bool) -> some View {
-        TouchControlDeck(
+    private func utilityBarView(compact: Bool, topPad: CGFloat = 0) -> some View {
+        TouchUtilityBar(
             compact: compact,
-            showStick: session.controlMode == .hybrid,
+            topPad: topPad,
             isAutoRun: session.isAutoRun,
             isFastForward: session.isFastForward,
-            onHoldButton: { btn, down in
-                session.gamepad.setButton(btn, down: down)
-            },
             onPulseButton: { btn in
                 session.gamepad.pulseButton(btn)
             },
@@ -311,18 +312,33 @@ struct RootView: View {
     }
 
     @ViewBuilder
+    private func deckView(compact: Bool) -> some View {
+        TouchControlDeck(
+            compact: compact,
+            showStick: session.controlMode == .hybrid,
+            isAutoRun: session.isAutoRun,
+            onHoldButton: { btn, down in
+                session.gamepad.setButton(btn, down: down)
+            }
+        )
+    }
+
+    @ViewBuilder
     private func bottomPaneContainer(size: CGSize, compact: Bool, topPad: CGFloat = 0) -> some View {
         if showBottomTouchDeck {
+            let barH: CGFloat = compact ? (38 + max(0, topPad - 5)) : (38 + max(6, topPad))
             let deckH = compact
-                ? round(size.height / 3.0)
-                : round(min(188, max(168, size.height * 0.38)))
-            let compH = max(120, size.height - deckH)
+                ? round(min(136, max(108, (size.height - barH) * 0.30)))
+                : round(min(156, max(134, (size.height - barH) * 0.34)))
+            let compH = max(120, size.height - barH - deckH)
 
             VStack(spacing: 0) {
+                utilityBarView(compact: compact, topPad: topPad)
+                    .frame(width: size.width, height: barH)
+
                 ZStack {
                     EBTheme.bg
                     bottomScreenView
-                        .padding(.top, topPad)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .frame(width: size.width, height: compH)
@@ -400,10 +416,15 @@ struct RootView: View {
 
         let companionColumn = Group {
             if showBottomTouchDeck {
-                let deckH = round(size.height / 3.0)
-                let compH = max(120, size.height - deckH)
+                let barTopPad = max(5, topInset + 2)
+                let barH = 33 + barTopPad
+                let deckH = round(min(138, max(112, (size.height - barH) * 0.28)))
+                let compH = max(120, size.height - barH - deckH)
 
                 VStack(spacing: 0) {
+                    utilityBarView(compact: true, topPad: barTopPad)
+                        .frame(width: compW, height: barH)
+
                     ZStack {
                         EBTheme.bg
                         bottomScreenView
@@ -454,19 +475,25 @@ struct RootView: View {
 
         if showBottomTouchDeck {
             let remainingH = max(200, size.height - topRegionH)
-            let deckH = round(remainingH / 3.0)
-            let compH = max(120, remainingH - deckH)
+            let barH: CGFloat = 38
+            let deckH = round(min(132, max(106, (remainingH - barH) * 0.30)))
+            let compH = max(120, remainingH - barH - deckH)
 
             VStack(spacing: 0) {
                 if session.swapScreens {
+                    let swapBarTopPad = max(5, topInset + 2)
+                    let swapBarH = 33 + swapBarTopPad
+                    let swapCompH = max(120, size.height - swapBarH - naturalTopH - deckH)
+
+                    utilityBarView(compact: true, topPad: swapBarTopPad)
+                        .frame(width: size.width, height: swapBarH)
+
                     ZStack {
-                        Color(red: 0.05, green: 0.05, blue: 0.08)
+                        EBTheme.bg
                         bottomScreenView
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                    .padding(.top, topInset)
-                    .frame(width: size.width, height: compH + topInset)
-                    .background(Color(red: 0.05, green: 0.05, blue: 0.08))
+                    .frame(width: size.width, height: swapCompH)
 
                     topScreenContainer
                         .frame(width: size.width, height: naturalTopH)
@@ -480,8 +507,11 @@ struct RootView: View {
                         .frame(width: size.width, height: topRegionH)
                         .background(Color.black)
 
+                    utilityBarView(compact: true)
+                        .frame(width: size.width, height: barH)
+
                     ZStack {
-                        Color(red: 0.05, green: 0.05, blue: 0.08)
+                        EBTheme.bg
                         bottomScreenView
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
@@ -697,7 +727,12 @@ struct RootView: View {
     }
 
     private var topScreenView: some View {
-        ScreenMetalView(bridge: session.bridge, kind: .top) {
+        ScreenMetalView(
+            bridge: session.bridge,
+            kind: .top,
+            crtFilter: session.crtFilter,
+            crtFlags: session.crtFlags
+        ) {
             session.noteInputActivity()
         }
         .aspectRatio(session.topAspectRatio, contentMode: .fit)
@@ -895,6 +930,16 @@ struct RootView: View {
 
                     Toggle("Game on Bottom", isOn: $session.swapScreens)
 
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Text Scroll Speed")
+                        Picker("Text Scroll Speed", selection: $session.textSpeed) {
+                            ForEach(TextSpeedMode.allCases) { speed in
+                                Text(speed.label).tag(speed)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                    }
+
                     HStack {
                         Text("Physical Controller")
                         Spacer()
@@ -913,6 +958,24 @@ struct RootView: View {
                     Text("Display & Controls")
                 } footer: {
                     Text("Hybrid puts a floating-origin analog stick in the bottom-left with Back & Talk/OK on the right, plus Touch-to-Move on the game screen. Tap Run to toggle running on or off.")
+                }
+
+                Section {
+                    Picker("CRT Preset", selection: $session.crtFilter) {
+                        ForEach(CRTFilter.allCases) { f in
+                            Text(f.label).tag(f)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+
+                    Toggle("Scanlines", isOn: $session.crtScanlines)
+                    Toggle("Phosphor Mask", isOn: $session.crtMask)
+                    Toggle("Glow / Bloom", isOn: $session.crtGlow)
+                    Toggle("Curvature", isOn: $session.crtCurvature)
+                } header: {
+                    Text("CRT Filter")
+                } footer: {
+                    Text("Pick a preset (PVM, Trinitron, or Curved TV) or toggle individual CRT effects live.")
                 }
 
                 if session.controlMode == .hybrid || session.controlMode == .touchScreen {

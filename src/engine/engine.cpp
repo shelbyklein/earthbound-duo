@@ -261,6 +261,34 @@ void Engine::updateRunning() {
   }
 }
 
+// Text scroll speed override:
+//   0 = Game default (restores save's GAME_STATE.text_speed at $7E:98B6 when turned off)
+//   1 = Fast (SELECTED_TEXT_SPEED $7E:9625 = 0 -> 1 frame/letter; snappy battle wait = 18)
+//   2 = Instant (SELECTED_TEXT_SPEED $7E:9625 = 0xFFFF -> INX wraps to 0, skipping the per-letter wait loop)
+void Engine::updateTextSpeed() {
+  if (!snes_ || !patches_.inGame()) return;
+  uint8_t* ram = snes_->ram;
+  auto write16 = [&](uint32_t adr, uint16_t v) {
+    ram[adr] = (uint8_t)(v & 0xff);
+    ram[adr + 1] = (uint8_t)(v >> 8);
+  };
+  if (textSpeedMode_ == 1) {
+    write16(0x9625, 0);
+    write16(0x964B, 18);
+    textSpeedSet_ = true;
+  } else if (textSpeedMode_ == 2) {
+    write16(0x9625, 0xFFFF);
+    write16(0x964B, 12);
+    textSpeedSet_ = true;
+  } else if (textSpeedSet_) {
+    int saved = ram[0x98B6];
+    if (saved < 1 || saved > 3) saved = 2;
+    write16(0x9625, (uint16_t)(saved - 1));
+    write16(0x964B, saved == 3 ? 0 : (uint16_t)(saved * 30));
+    textSpeedSet_ = false;
+  }
+}
+
 // Bottom-keyboard taps become "cursor to (x,y), press A" on the game's own
 // keyboard, so the game handles typing, limits, sounds and its own redraw.
 void Engine::driveKeyboard() {
@@ -1642,6 +1670,7 @@ void Engine::runFrame(bool shown) {
     if (heldFrames_[b] > 0 && --heldFrames_[b] == 0) setButton(b, false);
   driveKeyboard();
   updateRunning();
+  updateTextSpeed();
   menuNow_ = readMenu();
   driveEquip();
   driveMenu();
@@ -1845,6 +1874,14 @@ void Engine::drawAchievement() {
       top_[(y0 + y) * topW_ + tx] = px;
       topFixed_[(y0 + y) * topW_ + tx] = 1;
     }
+}
+
+void Engine::setApuSpeed(double scale) {
+  if (snes_) snes_->apuSpeed = scale > 0.0 ? scale : 1.0;
+}
+
+void Engine::catchupApuFraction(double frameFraction) {
+  if (snes_ && frameFraction > 0.0) snes_runApuFrames(snes_, frameFraction);
 }
 
 void Engine::audio(int16_t* out, int frames) {

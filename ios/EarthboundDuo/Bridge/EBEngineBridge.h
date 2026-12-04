@@ -125,6 +125,7 @@ typedef void (^EBBottomFrameBlock)(const uint32_t *pixels,
 - (void)setBottomSizeWidth:(NSInteger)width height:(NSInteger)height;
 - (void)setTopExtraColumns:(NSInteger)extraColumns;
 - (void)setCompanionVisible:(BOOL)visible;
+- (void)setTextSpeedMode:(NSInteger)mode;
 - (void)setDebugTools:(BOOL)enabled;
 
 /// Returns raw EarthBound ROM 1bpp font data (96 width bytes + 96*32 glyph bytes) once a ROM is loaded.

@@ -22,6 +22,66 @@ enum ControlMode: String, CaseIterable, Identifiable {
     }
 }
 
+enum TextSpeedMode: String, CaseIterable, Identifiable {
+    case game    = "game"
+    case fast    = "fast"
+    case instant = "instant"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .game:    return "Game"
+        case .fast:    return "Fast"
+        case .instant: return "Instant"
+        }
+    }
+
+    var engineMode: Int {
+        switch self {
+        case .game:    return 0
+        case .fast:    return 1
+        case .instant: return 2
+        }
+    }
+}
+
+enum CRTFilter: String, CaseIterable, Identifiable {
+    case off       = "off"
+    case pvm       = "pvm"
+    case trinitron = "trinitron"
+    case tv        = "tv"
+
+    var id: String { rawValue }
+
+    var shortLabel: String {
+        switch self {
+        case .off:       return "OFF"
+        case .pvm:       return "PVM"
+        case .trinitron: return "CRT"
+        case .tv:        return "TV"
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .off:       return "Off"
+        case .pvm:       return "PVM"
+        case .trinitron: return "Trinitron"
+        case .tv:        return "Curved TV"
+        }
+    }
+
+    var shaderMode: Int32 {
+        switch self {
+        case .off:       return 0
+        case .pvm:       return 1
+        case .trinitron: return 2
+        case .tv:        return 3
+        }
+    }
+}
+
 /// Coordinates the EarthboundDS engine lifecycle, 60 Hz display link pacing, audio, controls,
 /// OLED idle care, ROM/save file management, and RetroAchievements login.
 @Observable
@@ -56,6 +116,102 @@ final class EmulatorSession {
     var swapScreens: Bool {
         didSet {
             UserDefaults.standard.set(swapScreens, forKey: "EarthboundSwapScreens")
+        }
+    }
+
+    /// Dialogue & battle text scroll speed override (Game default / Fast / Instant).
+    var textSpeed: TextSpeedMode {
+        didSet {
+            UserDefaults.standard.set(textSpeed.rawValue, forKey: "EarthboundTextSpeed")
+            bridge.setTextSpeedMode(textSpeed.engineMode)
+        }
+    }
+
+    var crtFilter: CRTFilter {
+        didSet {
+            UserDefaults.standard.set(crtFilter.rawValue, forKey: "EarthboundCRTFilter")
+            if !suppressCRTPresetSync {
+                applyCRTPresetDefaults(crtFilter)
+            }
+        }
+    }
+
+    var crtScanlines: Bool {
+        didSet {
+            UserDefaults.standard.set(crtScanlines, forKey: "EarthboundCRTScanlines")
+            syncCRTFilterFromToggles()
+        }
+    }
+
+    var crtMask: Bool {
+        didSet {
+            UserDefaults.standard.set(crtMask, forKey: "EarthboundCRTMask")
+            syncCRTFilterFromToggles()
+        }
+    }
+
+    var crtGlow: Bool {
+        didSet {
+            UserDefaults.standard.set(crtGlow, forKey: "EarthboundCRTGlow")
+            syncCRTFilterFromToggles()
+        }
+    }
+
+    var crtCurvature: Bool {
+        didSet {
+            UserDefaults.standard.set(crtCurvature, forKey: "EarthboundCRTCurvature")
+            syncCRTFilterFromToggles()
+        }
+    }
+
+    /// Bitmask passed to the Metal CRT shader: 1=scanlines, 2=mask, 4=glow, 8=curvature.
+    var crtFlags: Int32 {
+        var f: Int32 = 0
+        if crtScanlines { f |= 1 }
+        if crtMask      { f |= 2 }
+        if crtGlow      { f |= 4 }
+        if crtCurvature { f |= 8 }
+        return f
+    }
+
+    private var suppressCRTPresetSync = false
+
+    private func applyCRTPresetDefaults(_ preset: CRTFilter) {
+        suppressCRTPresetSync = true
+        defer { suppressCRTPresetSync = false }
+        switch preset {
+        case .off:
+            crtScanlines = false
+            crtMask = false
+            crtGlow = false
+            crtCurvature = false
+        case .pvm:
+            crtScanlines = true
+            crtMask = true
+            crtGlow = true
+            crtCurvature = false
+        case .trinitron:
+            crtScanlines = true
+            crtMask = true
+            crtGlow = true
+            crtCurvature = true
+        case .tv:
+            crtScanlines = true
+            crtMask = true
+            crtGlow = true
+            crtCurvature = true
+        }
+    }
+
+    private func syncCRTFilterFromToggles() {
+        guard !suppressCRTPresetSync else { return }
+        let anyOn = crtScanlines || crtMask || crtGlow || crtCurvature
+        suppressCRTPresetSync = true
+        defer { suppressCRTPresetSync = false }
+        if !anyOn && crtFilter != .off {
+            crtFilter = .off
+        } else if anyOn && crtFilter == .off {
+            crtFilter = .pvm
         }
     }
 
@@ -100,6 +256,28 @@ final class EmulatorSession {
             self.controlMode = .hybrid
         }
         self.swapScreens = UserDefaults.standard.bool(forKey: "EarthboundSwapScreens")
+        let d = UserDefaults.standard
+        let initialTextSpeed: TextSpeedMode
+        if let raw = d.string(forKey: "EarthboundTextSpeed"), let saved = TextSpeedMode(rawValue: raw) {
+            initialTextSpeed = saved
+        } else {
+            initialTextSpeed = .game
+        }
+        self.textSpeed = initialTextSpeed
+        bridge.setTextSpeedMode(initialTextSpeed.engineMode)
+        let initialCRT: CRTFilter
+        if let raw = d.string(forKey: "EarthboundCRTFilter"), let saved = CRTFilter(rawValue: raw) {
+            initialCRT = saved
+        } else {
+            initialCRT = .off
+        }
+        self.crtFilter = initialCRT
+        let defaultScan = initialCRT != .off
+        let defaultCurve = (initialCRT == .trinitron || initialCRT == .tv)
+        self.crtScanlines = d.object(forKey: "EarthboundCRTScanlines") as? Bool ?? defaultScan
+        self.crtMask      = d.object(forKey: "EarthboundCRTMask")      as? Bool ?? defaultScan
+        self.crtGlow      = d.object(forKey: "EarthboundCRTGlow")      as? Bool ?? defaultScan
+        self.crtCurvature = d.object(forKey: "EarthboundCRTCurvature") as? Bool ?? defaultCurve
         self.audio = AudioPlayer(bridge: bridge)
         self.retroAchievements = RetroAchievementsClient(bridge: bridge)
         // Temporary closure replaced right after init via self reference.

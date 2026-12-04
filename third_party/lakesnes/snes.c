@@ -30,6 +30,7 @@ Snes* snes_init(void) {
   Snes* snes = malloc(sizeof(Snes));
   snes->cpu = cpu_init(snes, snes_cpuRead, snes_cpuWrite, snes_cpuIdle);
   snes->overclock = false;
+  snes->apuSpeed = 1.0;
   snes->apu = apu_init(snes);
   snes->dma = dma_init(snes);
   snes->ppu = ppu_init(snes);
@@ -156,7 +157,8 @@ void snes_syncCycles(Snes* snes, bool start, int syncCycles) {
 }
 
 static void snes_runCycle(Snes* snes) {
-  snes->apuCatchupCycles += (snes->palTiming ? apuCyclesPerMasterPal : apuCyclesPerMaster) * 2.0;
+  double apuScale = snes->apuSpeed > 0.0 ? snes->apuSpeed : 1.0;
+  snes->apuCatchupCycles += (snes->palTiming ? apuCyclesPerMasterPal : apuCyclesPerMaster) * 2.0 * apuScale;
   snes->cycles += 2;
   // check for h/v timer irq's
   bool condition = (
@@ -240,6 +242,13 @@ static void snes_catchupApu(Snes* snes) {
   int catchupCycles = (int) snes->apuCatchupCycles;
   int ranCycles = apu_runCycles(snes->apu, catchupCycles);
   snes->apuCatchupCycles -= (double) ranCycles;
+}
+
+void snes_runApuFrames(Snes* snes, double frames) {
+  if(!snes || frames <= 0.0) return;
+  double cyclesPerFrame = (snes->palTiming ? 641.0 : 534.0) * 32.0;
+  snes->apuCatchupCycles += cyclesPerFrame * frames;
+  snes_catchupApu(snes);
 }
 
 static void snes_doAutoJoypad(Snes* snes) {

@@ -1413,6 +1413,44 @@ static const char* itemKind(const ItemInfo& it);
 
 void BottomUI::drawMenuItems(Canvas& c, const MenuView& m, int x0, int y0, int w, int h, uint64_t frame, bool enabled, bool tight) {
   (void)frame;
+  // Wide Goods menus (battle Goods picker & in-game Goods lists): render as a roomy 4-column
+  // grid with chunky 2x (32x32) pixel-art item icons, matching the Companion Goods tab.
+  if (m.goods && !m.shop && w >= 460 && m.items.size() > 4 && m.items.size() <= 16) {
+    const int cols = 4;
+    const int rows = ((int)m.items.size() + cols - 1) / cols;
+    const int gapX = 4, gapY = 3;
+    const int bw = (w - (cols - 1) * gapX) / cols;
+    const int bh = std::max(28, std::min(46, (h - (rows - 1) * gapY) / rows));
+    for (int i = 0; i < (int)m.items.size(); i++) {
+      const auto& it = m.items[i];
+      int col = i % cols, row = i / cols;
+      int x = x0 + col * (bw + gapX), y = y0 + row * (bh + gapY);
+      if (y + bh > y0 + h + 2) continue;
+      bool cur = enabled && i == m.cur;
+      bool pressed = pressedTimer_ > 0 && pressedKey_ == 4000 + it.slot;
+      c.panel(x, y, bw, bh, pressed ? kCursor : cur ? kWinHi : kWin, cur ? kCursor : enabled ? kWinBorder : 0x3a3458);
+      uint32_t tc = pressed ? 0x101018 : cur ? kCursor : enabled ? kWinText : 0x4a4468;
+      if (it.itemId) {
+        int s = bh >= 32 ? 2 : 1;
+        int icoY = y + std::max(1, (bh - 16 * s) / 2);
+        c.blit(itemIcon(g_, it.itemId), x + 3, icoY, s);
+        int tx = x + 6 + 16 * s;
+        int maxTW = bw - (tx - x) - 3;
+        c.setClip(tx, y + 1, x + bw - 3, y + bh - 1);
+        int lines = c.textWrap(tx, y + 2, maxTW, it.label, tc, false, 13);
+        int ty = y + std::max(2, (bh - lines * 13) / 2);
+        c.textWrap(tx, ty, maxTW, it.label, tc, true, 13);
+        c.resetClip();
+      } else {
+        int lw = c.textWidth(it.label);
+        c.setClip(x + 3, y + 1, x + bw - 3, y + bh - 1);
+        c.text(x + std::max(4, (bw - lw) / 2), y + (bh - 13) / 2, it.label, tc);
+        c.resetClip();
+      }
+      if (enabled) hit(x, y, bw, bh, HMenuItem, it.slot);
+    }
+    return;
+  }
   std::vector<int> xs, ys;
   for (auto& it : m.items) {
     if (std::find(xs.begin(), xs.end(), it.x) == xs.end()) xs.push_back(it.x);

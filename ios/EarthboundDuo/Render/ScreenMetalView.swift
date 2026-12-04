@@ -7,15 +7,23 @@ enum ScreenKind {
     case bottom
 }
 
-/// Native Metal view for either EarthboundDS screen (crisp pixel art, sub-pixel scrolling on top,
-/// exact coordinate touch forwarding on bottom).
+/// Native Metal view for either EarthboundDS screen (crisp pixel art or live CRT shaders on top,
+/// sub-pixel scrolling on top, exact coordinate touch forwarding on bottom).
 struct ScreenMetalView: UIViewRepresentable {
     let bridge: EBEngineBridge
     let kind: ScreenKind
+    var crtFilter: CRTFilter = .off
+    var crtFlags: Int32 = 0
     let onTouchActivity: () -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(bridge: bridge, kind: kind, onTouchActivity: onTouchActivity)
+        Coordinator(
+            bridge: bridge,
+            kind: kind,
+            crtMode: kind == .top ? crtFilter.shaderMode : 0,
+            crtFlags: kind == .top ? crtFlags : 0,
+            onTouchActivity: onTouchActivity
+        )
     }
 
     func makeUIView(context: Context) -> TouchMTKView {
@@ -47,7 +55,12 @@ struct ScreenMetalView: UIViewRepresentable {
 
     func updateUIView(_ uiView: TouchMTKView, context: Context) {
         context.coordinator.onTouchActivity = onTouchActivity
-        if kind == .bottom {
+        if kind == .top {
+            context.coordinator.crtMode = crtFilter.shaderMode
+            context.coordinator.crtFlags = crtFlags
+        } else {
+            context.coordinator.crtMode = 0
+            context.coordinator.crtFlags = 0
             context.coordinator.handleBottomResize(uiView.bounds.size)
         }
     }
@@ -89,12 +102,16 @@ struct ScreenMetalView: UIViewRepresentable {
         var scale: Int32
         var useMask: Int32
         var dimmed: Int32
+        var crtMode: Int32
+        var crtFlags: Int32
         var pad: Int32 = 0
     }
 
     final class Coordinator: NSObject, MTKViewDelegate {
         private let bridge: EBEngineBridge
         private let kind: ScreenKind
+        var crtMode: Int32
+        var crtFlags: Int32
         var onTouchActivity: () -> Void
 
         private var device: MTLDevice?
@@ -117,9 +134,11 @@ struct ScreenMetalView: UIViewRepresentable {
         private var currentUseMask: Int32 = 0
         private var currentDimmed: Int32 = 0
 
-        init(bridge: EBEngineBridge, kind: ScreenKind, onTouchActivity: @escaping () -> Void) {
+        init(bridge: EBEngineBridge, kind: ScreenKind, crtMode: Int32, crtFlags: Int32, onTouchActivity: @escaping () -> Void) {
             self.bridge = bridge
             self.kind = kind
+            self.crtMode = crtMode
+            self.crtFlags = crtFlags
             self.onTouchActivity = onTouchActivity
         }
 
@@ -139,6 +158,8 @@ struct ScreenMetalView: UIViewRepresentable {
             int scale;
             int useMask;
             int dimmed;
+            int crtMode;
+            int crtFlags;
             int _pad;
         };
 
@@ -159,33 +180,181 @@ struct ScreenMetalView: UIViewRepresentable {
             return out;
         }
 
+        static inline float3 fetchLinear(texture2d<half> img, int2 coord, int2 srcSize) {
+            int2 cl = clamp(coord, int2(0), srcSize - 1);
+            float3 srgb = float3(img.read(uint2(cl)).rgb);
+            return pow(max(srgb, float3(0.0)), float3(2.2));
+        }
+
+        static inline float3 sampleHoriz(texture2d<half> img, float sx, int row, int2 srcSize, float sharp) {
+            int x0 = int(floor(sx));
+            float fx = sx - float(x0);
+            float wL = exp(sharp * (fx + 1.0) * (fx + 1.0));
+            float wC = exp(sharp * fx * fx);
+            float wR = exp(sharp * (1.0 - fx) * (1.0 - fx));
+            float3 cL = fetchLinear(img, int2(x0 - 1, row), srcSize);
+            float3 cC = fetchLinear(img, int2(x0,     row), srcSize);
+            float3 cR = fetchLinear(img, int2(x0 + 1, row), srcSize);
+            return (cL * wL + cC * wC + cR * wR) / max(wL + wC + wR, 0.0001);
+        }
+
+        static inline float scanWeight(float3 c, float dist, float minBeam, float maxBeam) {
+            float luma = dot(c, float3(0.299, 0.587, 0.114));
+            float beam = mix(minBeam, maxBeam, sqrt(clamp(luma, 0.0, 1.0)));
+            return exp(beam * dist * dist);
+        }
+
         fragment half4 screenFragment(VertexOut in [[stage_in]],
                                       texture2d<half> img [[texture(0)]],
                                       texture2d<uint> mask [[texture(1)]],
                                       constant ScreenUniforms &u [[buffer(0)]]) {
-            int2 scaledSize = u.srcSize * u.scale;
-            int2 op = int2(floor(in.uv * float2(scaledSize))) - u.origin;
-            if (op.x < 0 || op.y < 0 || op.x >= scaledSize.x || op.y >= scaledSize.y) {
-                return half4(0.0h, 0.0h, 0.0h, 1.0h);
+            // Mode 0 or all feature toggles off: crisp nearest-neighbor pixel art (original path).
+            if (u.crtMode == 0 || u.crtFlags == 0) {
+                int2 scaledSize = u.srcSize * u.scale;
+                int2 op = int2(floor(in.uv * float2(scaledSize))) - u.origin;
+                if (op.x < 0 || op.y < 0 || op.x >= scaledSize.x || op.y >= scaledSize.y) {
+                    return half4(0.0h, 0.0h, 0.0h, 1.0h);
+                }
+
+                int2 f = clamp(op / u.scale, int2(0), u.srcSize - 1);
+                half3 c = img.read(uint2(f)).rgb;
+
+                if (u.useMask != 0) {
+                    int2 s = clamp((op + u.shift + u.scale * 64) / u.scale - 64, int2(0), u.srcSize - 1);
+                    uint mf = mask.read(uint2(f)).r;
+                    uint ms = mask.read(uint2(s)).r;
+                    if (mf == 0u && ms == 0u) {
+                        c = img.read(uint2(s)).rgb;
+                    }
+                }
+
+                if (u.dimmed != 0) {
+                    c *= 0.25h;
+                }
+
+                return half4(c, 1.0h);
             }
 
-            int2 f = clamp(op / u.scale, int2(0), u.srcSize - 1);
-            half3 c = img.read(uint2(f)).rgb;
+            // CRT modes: 1 = PVM Clean, 2 = Trinitron Aperture Grille, 3 = Curved 90s TV.
+            // Feature flags: 1 = scanlines, 2 = phosphor mask, 4 = glow/bloom, 8 = curvature.
+            const bool useScanlines = (u.crtFlags & 1) != 0;
+            const bool useMask      = (u.crtFlags & 2) != 0;
+            const bool useGlow      = (u.crtFlags & 4) != 0;
+            const bool useCurvature = (u.crtFlags & 8) != 0;
 
-            if (u.useMask != 0) {
-                int2 s = clamp((op + u.shift + u.scale * 64) / u.scale - 64, int2(0), u.srcSize - 1);
-                uint mf = mask.read(uint2(f)).r;
-                uint ms = mask.read(uint2(s)).r;
-                if (mf == 0u && ms == 0u) {
-                    c = img.read(uint2(s)).rgb;
+            float2 uv = in.uv;
+            float cornerMask = 1.0;
+
+            if (useCurvature) {
+                float2 cc = uv * 2.0 - 1.0;
+                float warp = (u.crtMode == 3) ? 0.036 : (u.crtMode == 2 ? 0.016 : 0.022);
+                float2 off = cc.yx * cc.yx * warp;
+                cc = cc + cc * off;
+                uv = cc * 0.5 + 0.5;
+
+                if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+                    return half4(0.0h, 0.0h, 0.0h, 1.0h);
+                }
+
+                if (u.crtMode == 3) {
+                    // Smooth rounded tube bezel corners.
+                    float2 d = abs(cc) - float2(0.955, 0.945);
+                    float cornerDist = length(max(d, float2(0.0)));
+                    cornerMask = 1.0 - smoothstep(0.042, 0.058, cornerDist);
+                    if (cornerMask <= 0.001) {
+                        return half4(0.0h, 0.0h, 0.0h, 1.0h);
+                    }
                 }
             }
 
-            if (u.dimmed != 0) {
-                c *= 0.25h;
+            // Apply OLED orbit offset in normalized source space.
+            float2 srcF = float2(u.srcSize);
+            float2 pos = uv * srcF - float2(u.origin) / float(max(1, u.scale));
+            if (pos.x < 0.0 || pos.y < 0.0 || pos.x >= srcF.x || pos.y >= srcF.y) {
+                return half4(0.0h, 0.0h, 0.0h, 1.0h);
             }
 
-            return half4(c, 1.0h);
+            // Preserve EarthBound's quarter-pixel smooth walking scroll on non-HUD world pixels.
+            float2 samplePos = pos;
+            if (u.useMask != 0) {
+                int2 baseCell = clamp(int2(floor(pos)), int2(0), u.srcSize - 1);
+                float2 shiftedPos = pos + float2(u.shift) / float(max(1, u.scale));
+                int2 shiftCell = clamp(int2(floor(shiftedPos)), int2(0), u.srcSize - 1);
+                if (mask.read(uint2(baseCell)).r == 0u && mask.read(uint2(shiftCell)).r == 0u) {
+                    samplePos = shiftedPos;
+                }
+            }
+
+            float sx = samplePos.x - 0.5;
+            float sy = samplePos.y - 0.5;
+            int y0 = int(floor(sy));
+            float fy = sy - float(y0);
+
+            // Tuned per-preset beam sharpness, scanline depth, phosphor mask & bloom.
+            float hSharp   = (u.crtMode == 1) ? -11.5 : (u.crtMode == 2 ? -7.5 : -5.6);
+            float minBeam  = (u.crtMode == 1) ? -5.0  : (u.crtMode == 2 ? -7.8 : -8.6);
+            float maxBeam  = (u.crtMode == 1) ? -2.9  : (u.crtMode == 2 ? -3.6 : -3.8);
+            float bloomAmt = (u.crtMode == 1) ? 0.07  : (u.crtMode == 2 ? 0.10 : 0.13);
+            float maskStr  = (u.crtMode == 1) ? 0.14  : (u.crtMode == 2 ? 0.24 : 0.28);
+
+            float3 row0 = sampleHoriz(img, sx, y0,     u.srcSize, hSharp);
+            float3 row1 = sampleHoriz(img, sx, y0 + 1, u.srcSize, hSharp);
+
+            float3 col;
+            float boost = 1.0;
+            if (useScanlines) {
+                float w0 = scanWeight(row0, fy,       minBeam, maxBeam);
+                float w1 = scanWeight(row1, 1.0 - fy, minBeam, maxBeam);
+                col = row0 * w0 + row1 * w1;
+                boost += (u.crtMode == 1) ? 0.18 : (u.crtMode == 2 ? 0.28 : 0.34);
+            } else {
+                // Crisp sharp vertical blend when scanlines are toggled off.
+                float vf = smoothstep(0.25, 0.75, fy);
+                col = mix(row0, row1, vf);
+            }
+
+            // Subtle phosphor halation glow from wide horizontal + vertical average.
+            if (useGlow) {
+                float3 wide0 = sampleHoriz(img, sx, y0,     u.srcSize, -1.8);
+                float3 wide1 = sampleHoriz(img, sx, y0 + 1, u.srcSize, -1.8);
+                float3 halo = mix(wide0, wide1, fy);
+                col += halo * bloomAmt;
+            }
+
+            // Physical-pixel-aligned phosphor mask (zero moire on 3x Retina OLED).
+            if (useMask) {
+                int px = int(floor(in.position.x));
+                int py = int(floor(in.position.y));
+                float3 triad;
+                int m3 = px % 3;
+                if (m3 == 0)      triad = float3(1.14, 0.86, 0.86);
+                else if (m3 == 1) triad = float3(0.86, 1.14, 0.86);
+                else              triad = float3(0.86, 0.86, 1.14);
+
+                if (u.crtMode == 3) {
+                    // Staggered slot-mask horizontal phosphor bridges.
+                    int stagger = (px / 3) & 1;
+                    int slotY = (py + stagger * 2) & 3;
+                    if (slotY == 0) triad *= 0.84;
+                    boost += 0.06;
+                }
+                col *= mix(float3(1.0), triad, maskStr);
+            }
+
+            // Gentle CRT edge vignette when curvature is active.
+            if (useCurvature) {
+                float2 vig = uv * (1.0 - uv) * 4.0;
+                float vPow = (u.crtMode == 3) ? 0.16 : 0.09;
+                col *= pow(clamp(vig.x * vig.y, 0.0, 1.0), vPow);
+            }
+
+            col *= boost * cornerMask;
+            if (u.dimmed != 0) {
+                col *= 0.25;
+            }
+
+            float3 outRgb = pow(clamp(col, float3(0.0), float3(1.0)), float3(1.0 / 2.2));
+            return half4(half3(outRgb), 1.0h);
         }
         """
 
@@ -344,7 +513,9 @@ struct ScreenMetalView: UIViewRepresentable {
                 origin: currentOrigin,
                 scale: kind == .top ? 4 : 3,
                 useMask: currentUseMask,
-                dimmed: currentDimmed
+                dimmed: currentDimmed,
+                crtMode: crtMode,
+                crtFlags: crtFlags
             )
 
             enc.setRenderPipelineState(pipeline)

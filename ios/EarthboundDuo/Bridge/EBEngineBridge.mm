@@ -167,6 +167,7 @@ void screenShift(int which, int &dx, int &dy) {
     std::atomic<int> _bottomH;
     std::atomic<int> _topExtra;
     std::atomic<bool> _companionVisible;
+    std::atomic<int> _textSpeedMode;
 
     // 60 Hz closed-loop touch-to-move navigator state (guarded by _engineLock)
     int _walkMode;            // 0 = none, 1 = walk to world target, 2 = follow finger on screen
@@ -207,6 +208,7 @@ void screenShift(int which, int &dx, int &dy) {
         _bottomH.store(ebt::kBottomH);
         _topExtra.store(72);
         _companionVisible.store(true);
+        _textSpeedMode.store(0);
         _walkMode = 0;
         _walkTargetWorldX = 0;
         _walkTargetWorldY = 0;
@@ -313,6 +315,7 @@ void screenShift(int which, int &dx, int &dy) {
             _engine->setBottomSize(bw, bh);
             _engine->setWidescreen(_topExtra.load(std::memory_order_relaxed));
             _engine->setCompanionVisible(_companionVisible.load(std::memory_order_relaxed));
+            _engine->setTextSpeedMode(_textSpeedMode.load(std::memory_order_relaxed));
             _bottomW.store(_engine->bottomW(), std::memory_order_relaxed);
             _bottomH.store(_engine->bottomH(), std::memory_order_relaxed);
             _topW.store(_engine->topW(), std::memory_order_relaxed);
@@ -645,6 +648,15 @@ void screenShift(int which, int &dx, int &dy) {
     }
 }
 
+- (void)setTextSpeedMode:(NSInteger)mode {
+    int clamped = std::clamp(static_cast<int>(mode), 0, 2);
+    _textSpeedMode.store(clamped, std::memory_order_relaxed);
+    std::lock_guard<std::mutex> g(_engineLock);
+    if (_engine) {
+        _engine->setTextSpeedMode(clamped);
+    }
+}
+
 - (void)setDebugTools:(BOOL)enabled {
     std::lock_guard<std::mutex> g(_engineLock);
     if (_engine) {
@@ -821,7 +833,6 @@ void screenShift(int which, int &dx, int &dy) {
     using clock = std::chrono::steady_clock;
     constexpr int64_t kFrameNs = 1000000000LL / 60;
     std::vector<int16_t> samples((kFramesPerTick + 16) * 2);
-    std::vector<int16_t> skipSamples((kFramesPerTick + 16) * 2);
 
     int64_t acc = 0;
     int64_t lastVs = 0;
@@ -883,18 +894,36 @@ void screenShift(int which, int &dx, int &dy) {
 
             [self stepTouchNavLocked];
 
-            if (_engine->fastForward()) {
-                for (int extra = 0; extra < 3 && elapsedMs(t0) + hiddenMs + frameMs < 13.5; extra++) {
+            constexpr int kFFMaxFrames = 4;  // up to 3 hidden + 1 visible = 4x game speed
+            const bool ff = _engine->fastForward();
+            int ranFrames = 0;
+            if (ff) {
+                // Slow the SNES APU inversely (1/4x) so all 4 fast-forward frames together
+                // generate exactly 1.0x real-time music with normal pitch, tempo, and no skipping.
+                _engine->setApuSpeed(1.0 / kFFMaxFrames);
+                for (int extra = 0; extra < kFFMaxFrames - 1 && elapsedMs(t0) + hiddenMs + frameMs < 13.5; extra++) {
                     auto h0 = clock::now();
                     _engine->runFrame(false);
-                    _engine->audio(skipSamples.data(), kFramesPerTick);
+                    ranFrames++;
                     hiddenMs = hiddenMs * 0.8 + elapsedMs(h0) * 0.2;
+                    if (!_engine->fastForward()) break;
                 }
+            } else {
+                _engine->setApuSpeed(1.0);
             }
 
             auto f0 = clock::now();
             _engine->runFrame(true);
+            ranFrames++;
             frameMs = frameMs * 0.8 + elapsedMs(f0) * 0.2;
+
+            if (ff && ranFrames < kFFMaxFrames) {
+                // Top up the remaining APU fraction if CPU budget or an early FF end ran fewer than 4 frames.
+                _engine->catchupApuFraction(static_cast<double>(kFFMaxFrames - ranFrames) / kFFMaxFrames);
+            }
+            if (ff) {
+                _engine->setApuSpeed(1.0);
+            }
 
             if (int h = _engine->ui().takeHaptic()) {
                 int cur = _haptic.load(std::memory_order_relaxed);

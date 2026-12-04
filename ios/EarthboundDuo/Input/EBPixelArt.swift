@@ -342,9 +342,10 @@ struct EBPixelCanvas {
         bg: UInt32,
         border: UInt32,
         outer: UInt32 = EBTheme.hexBarBg,
-        doubleEdge: Bool = true
+        doubleEdge: Bool = true,
+        cornerRadius: Int? = nil
     ) {
-        let r = min(5, min(w, h) / 3)
+        let r = cornerRadius.map { min($0, min(w, h) / 2) } ?? min(5, min(w, h) / 3)
         roundFill(x, y, w, h, r: r, color: outer)
         if w > 2, h > 2 {
             roundFill(x + 1, y + 1, w - 2, h - 2, r: max(1, r - 1), color: border)

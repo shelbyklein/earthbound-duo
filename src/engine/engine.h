@@ -68,6 +68,8 @@ class Engine {
   bool autoRun() const { return autoRun_; }
   // When false (single-screen closed landscape), keep the native SNES battle HUD and shop hints visible on the main screen.
   void setCompanionVisible(bool visible) { companionVisible_ = visible; }
+  // Dialogue & battle text scroll speed override: 0 = Game default, 1 = Fast, 2 = Instant.
+  void setTextSpeedMode(int mode) { textSpeedMode_ = mode < 0 ? 0 : mode > 2 ? 2 : mode; }
   // Test builds: the last judder recorded (see watchJudder), once.
   std::string takeJudderNote() { std::string s = judderLog_; judderLog_.clear(); return s; }
   const uint32_t* bottomPixels() const { return canvas_.data(); }
@@ -83,6 +85,9 @@ class Engine {
 
   // Audio: interleaved stereo for the frame just run (sampleRate / 60 frames).
   void audio(int16_t* out, int frames);
+  // Inverse APU clock scaling so music stays at normal 1x speed & pitch during fast-forward.
+  void setApuSpeed(double scale);
+  void catchupApuFraction(double frameFraction);
 
   // Bottom-screen input, in bottom-canvas coordinates.
   void touch(int x, int y, int action) { ui_.touch(x, y, action); }
@@ -228,11 +233,14 @@ class Engine {
   void applySettings();
   bool fieldIdle(bool fading = false, bool staleText = false) const;   // open field, nothing but the world on screen
   void updateRunning();        // hold-B running (modern controls)
+  void updateTextSpeed();      // optional dialogue / battle text scroll speed override
   int pressedAs_[12] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};   // what each held button was sent as
   bool powerOff_ = false;      // the game is waiting for the power to be switched off
   bool powerOffSaved_ = false; // ...and it said so right after a save
   int haltFrames_ = 0;
   bool running_ = false, runSet_ = false, autoRun_ = false, fastForward_ = false, fastForwardToggle_ = false;
+  int textSpeedMode_ = 0;
+  bool textSpeedSet_ = false;
   void startBicycle();         // Y: get on / off the bicycle through the game's Goods menu
   std::string setPath_;
   int topW_ = 400;

@@ -3,27 +3,30 @@ import UIKit
 
 /// Pixel-exact EarthBound indigo checkerboard backdrop matching the game's native 2 pt pixel grid.
 struct EBCheckerBackground: View {
+    var topBorder: Bool = true
+    var bottomBorder: Bool = false
+
     var body: some View {
         EBPixelSurface(pixelSize: 2.0, fontRevision: 0) { c in
             c.checker(EBTheme.hexBg, EBTheme.hexBg2, cell: 8)
-            c.fill(0, 0, c.width, 1, color: EBTheme.hexBarBg)
-            c.fill(0, 1, c.width, 1, color: EBTheme.hexDim)
+            if topBorder {
+                c.fill(0, 0, c.width, 1, color: EBTheme.hexBarBg)
+                c.fill(0, 1, c.width, 1, color: EBTheme.hexDim)
+            }
+            if bottomBorder && c.height >= 2 {
+                c.fill(0, c.height - 2, c.width, 1, color: EBTheme.hexDim)
+                c.fill(0, c.height - 1, c.width, 1, color: EBTheme.hexBarBg)
+            }
         }
     }
 }
 
-/// Dedicated bottom pixelated EarthBound touch control deck:
-/// - Top utility row: `Menu`, `Run` (toggle), `Bike` (non-compact), `FF` (toggle), `⇅` Swap, and `•••`.
-/// - Main row:
-///   - In **Hybrid** mode (`showStick == true`): pixelated floating-origin analog thumbstick in the bottom-left area,
-///     and pixelated `Back` + EarthBound gold-framed `Talk / OK` on the right.
-///   - In **Touch** mode (`showStick == false`): generous pixelated `Back` and `Talk / OK` pads side by side.
-struct TouchControlDeck: View {
+/// Pixelated EarthBound utility bar (`Menu`, `Run`, `Bike`, `FF`, `⇅`, `•••`) placed directly above the Companion.
+struct TouchUtilityBar: View {
     let compact: Bool
-    let showStick: Bool
+    var topPad: CGFloat = 0
     let isAutoRun: Bool
     let isFastForward: Bool
-    let onHoldButton: (EBButton, Bool) -> Void
     let onPulseButton: (EBButton) -> Void
     let onToggleFastForward: () -> Void
     let onSwapScreens: () -> Void
@@ -31,76 +34,89 @@ struct TouchControlDeck: View {
 
     var body: some View {
         let pillPx: CGFloat = compact ? 1.50 : 1.75
-        VStack(spacing: compact ? 5 : 7) {
-            // Pixel-art EarthBound utility window buttons along the top of the deck
-            HStack(spacing: compact ? 5 : 7) {
-                DeckPillButton("Menu", icon: .menu, active: false, pixelSize: pillPx) {
-                    onPulseButton(.start)
-                }
-                DeckPillButton("Run", icon: .run, active: isAutoRun, pixelSize: pillPx) {
-                    onPulseButton(.L)
-                }
-                if !compact {
-                    DeckPillButton("Bike", icon: .bike, active: false, pixelSize: pillPx) {
-                        onPulseButton(.Y)
-                    }
-                }
-                DeckPillButton("FF", icon: .ff, active: isFastForward, pixelSize: pillPx) {
-                    onToggleFastForward()
-                }
-                .frame(width: compact ? 56 : 68)
-
-                EBIconButton(icon: .swap, accessibilityLabel: "Swap Game and Menu", pixelSize: pillPx) {
-                    onSwapScreens()
-                }
-                .frame(width: compact ? 34 : 40)
-
-                EBIconButton(icon: .more, accessibilityLabel: "Options", pixelSize: pillPx) {
-                    onOpenMenu()
-                }
-                .frame(width: compact ? 34 : 40)
+        HStack(spacing: compact ? 5 : 7) {
+            DeckPillButton("Menu", icon: .menu, active: false, pixelSize: pillPx) {
+                onPulseButton(.start)
             }
-            .frame(height: compact ? 28 : 34)
+            DeckPillButton("Run", icon: .run, active: isAutoRun, pixelSize: pillPx) {
+                onPulseButton(.L)
+            }
+            if !compact {
+                DeckPillButton("Bike", icon: .bike, active: false, pixelSize: pillPx) {
+                    onPulseButton(.Y)
+                }
+            }
+            DeckPillButton("FF", icon: .ff, active: isFastForward, pixelSize: pillPx) {
+                onToggleFastForward()
+            }
+            .frame(width: compact ? 56 : 68)
 
-            // Main thumb row — generous 38% bottom-left floating stick zone + crisp Back & Talk / OK pads
-            GeometryReader { geo in
-                let gap: CGFloat = compact ? 8 : 10
-                if showStick {
-                    let stickColW = max(120, geo.size.width * (compact ? 0.40 : 0.38))
-                    HStack(spacing: gap) {
-                        TouchAnalogStickView(isAutoRun: isAutoRun) { btn, down in
-                            onHoldButton(btn, down)
-                        }
-                        .frame(width: stickColW, height: geo.size.height)
+            EBIconButton(icon: .swap, accessibilityLabel: "Swap Game and Menu", pixelSize: pillPx) {
+                onSwapScreens()
+            }
+            .frame(width: compact ? 34 : 40)
 
-                        HStack(spacing: compact ? 6 : 10) {
-                            DeckMomentaryButton(title: "Back", subtitle: nil, accent: false, isCompact: compact) { down in
-                                onHoldButton(.B, down)
-                            }
-                            DeckMomentaryButton(title: "Talk / OK", subtitle: nil, accent: true, isCompact: compact) { down in
-                                onHoldButton(.A, down)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+            EBIconButton(icon: .more, accessibilityLabel: "Options", pixelSize: pillPx) {
+                onOpenMenu()
+            }
+            .frame(width: compact ? 34 : 40)
+        }
+        .frame(height: compact ? 28 : 32)
+        .padding(.horizontal, compact ? 10 : 16)
+        .padding(.top, topPad > 0 ? topPad : (compact ? 5 : 6))
+        .padding(.bottom, compact ? 5 : 6)
+        .background(EBCheckerBackground(topBorder: false, bottomBorder: false))
+    }
+}
+
+/// Dedicated bottom pixelated EarthBound thumb control deck:
+/// - In **Hybrid** mode (`showStick == true`): pixelated floating-origin analog thumbstick in the bottom-left area,
+///   and pixelated `Back` + EarthBound gold-framed `Talk / OK` on the right.
+/// - In **Touch** mode (`showStick == false`): generous pixelated `Back` and `Talk / OK` pads side by side.
+struct TouchControlDeck: View {
+    let compact: Bool
+    let showStick: Bool
+    let isAutoRun: Bool
+    let onHoldButton: (EBButton, Bool) -> Void
+
+    var body: some View {
+        GeometryReader { geo in
+            let gap: CGFloat = compact ? 8 : 10
+            if showStick {
+                let stickColW = max(120, geo.size.width * (compact ? 0.40 : 0.38))
+                HStack(spacing: gap) {
+                    TouchAnalogStickView(isAutoRun: isAutoRun) { btn, down in
+                        onHoldButton(btn, down)
                     }
-                } else {
-                    HStack(spacing: gap) {
-                        DeckMomentaryButton(title: "Back", subtitle: nil, accent: false, isCompact: compact) { down in
+                    .frame(width: stickColW, height: geo.size.height)
+
+                    HStack(spacing: compact ? 6 : 10) {
+                        DeckMomentaryButton(title: "Back / Run", subtitle: nil, accent: false, isCompact: compact) { down in
                             onHoldButton(.B, down)
                         }
-                        DeckMomentaryButton(title: "Talk / OK", subtitle: nil, accent: true, isCompact: compact) { down in
+                        DeckMomentaryButton(title: "Talk / OK", subtitle: nil, accent: true, isCompact: compact, rounded: true) { down in
                             onHoldButton(.A, down)
                         }
                     }
-                    .frame(width: geo.size.width, height: geo.size.height)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+            } else {
+                HStack(spacing: gap) {
+                    DeckMomentaryButton(title: "Back / Run", subtitle: nil, accent: false, isCompact: compact) { down in
+                        onHoldButton(.B, down)
+                    }
+                    DeckMomentaryButton(title: "Talk / OK", subtitle: nil, accent: true, isCompact: compact, rounded: true) { down in
+                        onHoldButton(.A, down)
+                    }
+                }
+                .frame(width: geo.size.width, height: geo.size.height)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.horizontal, compact ? 10 : 14)
-        .padding(.top, compact ? 6 : 8)
+        .padding(.top, compact ? 7 : 9)
         .padding(.bottom, compact ? 12 : 16)
-        .background(EBCheckerBackground())
+        .background(EBCheckerBackground(topBorder: false, bottomBorder: false))
     }
 }
 
@@ -173,11 +189,6 @@ struct TouchAnalogStickView: UIViewRepresentable {
             let highlightRun = engaged && isAutoRun
 
             var c = EBPixelCanvas(width: pw, height: ph)
-
-            // Stepped pixel EarthBound window plate
-            let plateBg = engaged ? EBTheme.hexPanel : EBTheme.hexBg2
-            let plateBorder = highlightRun ? EBTheme.hexAccent : (engaged ? EBTheme.hexBorder : EBTheme.hexDim)
-            c.panel(0, 0, pw, ph, bg: plateBg, border: plateBorder, doubleEdge: true)
 
             let cx = Int(((engaged ? stickCenter.x : rect.midX) * sx).rounded())
             let cy = Int(((engaged ? stickCenter.y : rect.midY) * sy).rounded())
@@ -389,6 +400,7 @@ struct DeckMomentaryButton: UIViewRepresentable {
     var subtitle: String? = nil
     let accent: Bool
     let isCompact: Bool
+    var rounded: Bool = false
     let onChange: (Bool) -> Void
 
     func makeUIView(context: Context) -> MomentaryUIView {
@@ -397,6 +409,7 @@ struct DeckMomentaryButton: UIViewRepresentable {
         v.subtitle = subtitle
         v.accent = accent
         v.isCompact = isCompact
+        v.rounded = rounded
         v.fontRevision = EBPixelFont.shared.revision
         v.onChange = onChange
         return v
@@ -408,11 +421,13 @@ struct DeckMomentaryButton: UIViewRepresentable {
             || uiView.subtitle != subtitle
             || uiView.accent != accent
             || uiView.isCompact != isCompact
+            || uiView.rounded != rounded
             || uiView.fontRevision != rev
         uiView.title = title
         uiView.subtitle = subtitle
         uiView.accent = accent
         uiView.isCompact = isCompact
+        uiView.rounded = rounded
         uiView.fontRevision = rev
         uiView.onChange = onChange
         if changed {
@@ -425,6 +440,7 @@ struct DeckMomentaryButton: UIViewRepresentable {
         var subtitle: String?
         var accent = false
         var isCompact = false
+        var rounded = false
         var fontRevision = 0
         var onChange: ((Bool) -> Void)?
 
@@ -464,7 +480,8 @@ struct DeckMomentaryButton: UIViewRepresentable {
                 : (isDown ? EBTheme.hexBorder : EBTheme.hexDim)
 
             var c = EBPixelCanvas(width: pw, height: ph)
-            c.panel(0, 0, pw, ph, bg: fillHex, border: borderHex, doubleEdge: false)
+            let customRadius: Int? = rounded ? max(16, min(26, min(pw, ph) / 3)) : nil
+            c.panel(0, 0, pw, ph, bg: fillHex, border: borderHex, doubleEdge: false, cornerRadius: customRadius)
 
             let font = EBPixelFont.shared
             let canDouble = ph >= 32 && (font.measure(title, scale: 2) + 12) <= pw
@@ -632,14 +649,14 @@ struct CompactLandscapeRail: View {
                         }
                         .frame(maxWidth: .infinity, maxHeight: h)
 
-                        // Right half: generous pixelated Back + Talk / OK action pads
+                        // Right half: generous pixelated Back / Run + rounded Talk / OK action pads
                         HStack(spacing: 8) {
-                            DeckMomentaryButton(title: "Back", subtitle: "Cancel", accent: false, isCompact: true) { down in
+                            DeckMomentaryButton(title: "Back / Run", subtitle: "Cancel", accent: false, isCompact: true) { down in
                                 onHoldButton(.B, down)
                             }
                             .frame(width: round(actionsW * 0.45), height: h)
 
-                            DeckMomentaryButton(title: "Talk / OK", subtitle: "Check", accent: true, isCompact: true) { down in
+                            DeckMomentaryButton(title: "Talk / OK", subtitle: "Check", accent: true, isCompact: true, rounded: true) { down in
                                 onHoldButton(.A, down)
                             }
                             .frame(maxWidth: .infinity, maxHeight: h)
