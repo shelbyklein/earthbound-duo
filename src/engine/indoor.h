@@ -22,6 +22,9 @@ class IndoorPlan {
   // Rebuild for the player at world (px, py). Returns false outdoors.
   bool build(const WorldMap& map, const GameData& g, int px, int py);
   bool indoor() const { return indoor_; }
+  // The last build found the player in a place too big to be rooms (a large cave seen
+  // well enough): no plan will come, so the outdoor map is the one to show.
+  bool open() const { return open_; }
   int rooms() const { return (int)rooms_.size(); }
   // The plan in "plan" map pixels: -1 = nothing there. Unexplored rooms are grey.
   int32_t at(int qx, int qy) const;
@@ -68,6 +71,8 @@ class IndoorPlan {
   int roomAt(int mx, int my) const;      // index of the room holding (mx, my), -1 if none
   const GameData* g_ = nullptr;   // for the map sectors (see flood)
   bool indoor_ = false;
+  bool open_ = false;
+  mutable bool spilled_ = false;   // flood: the last one ran over its size limits
   std::vector<Room> rooms_;
   std::vector<Box> unknown_;
   std::vector<DoorMark> doorMarks_;

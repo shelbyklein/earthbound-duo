@@ -1,71 +1,72 @@
 import SwiftUI
 import UIKit
 
-/// Dedicated bottom-1/3 touch control deck:
-/// - Top utility row: `Menu`, `Run`, `Bike` (non-compact), hold `FF`, and `•••`.
+/// Pixel-exact EarthBound indigo checkerboard backdrop matching the game's native 2 pt pixel grid.
+struct EBCheckerBackground: View {
+    var body: some View {
+        EBPixelSurface(pixelSize: 2.0, fontRevision: 0) { c in
+            c.checker(EBTheme.hexBg, EBTheme.hexBg2, cell: 8)
+            c.fill(0, 0, c.width, 1, color: EBTheme.hexBarBg)
+            c.fill(0, 1, c.width, 1, color: EBTheme.hexDim)
+        }
+    }
+}
+
+/// Dedicated bottom pixelated EarthBound touch control deck:
+/// - Top utility row: `Menu`, `Run` (toggle), `Bike` (non-compact), `FF` (toggle), `⇅` Swap, and `•••`.
 /// - Main row:
-///   - In **Hybrid** mode (`showStick == true`): tactile analog thumbstick in the bottom-left area
-///     (full tilt on the open field auto-sprints), and `Back` + warm-gold `Talk / OK` on the right.
-///   - In **Touch** mode (`showStick == false`): generous `Back` and `Talk / OK` pads side by side.
+///   - In **Hybrid** mode (`showStick == true`): pixelated floating-origin analog thumbstick in the bottom-left area,
+///     and pixelated `Back` + EarthBound gold-framed `Talk / OK` on the right.
+///   - In **Touch** mode (`showStick == false`): generous pixelated `Back` and `Talk / OK` pads side by side.
 struct TouchControlDeck: View {
     let compact: Bool
     let showStick: Bool
     let isAutoRun: Bool
+    let isFastForward: Bool
     let onHoldButton: (EBButton, Bool) -> Void
     let onPulseButton: (EBButton) -> Void
+    let onToggleFastForward: () -> Void
     let onSwapScreens: () -> Void
     let onOpenMenu: () -> Void
 
     var body: some View {
-        VStack(spacing: compact ? 6 : 8) {
-            // Utility pills along the top of the deck
-            HStack(spacing: compact ? 5 : 8) {
-                DeckPillButton("Menu", icon: "line.3.horizontal", active: false) {
+        let pillPx: CGFloat = compact ? 1.50 : 1.75
+        VStack(spacing: compact ? 5 : 7) {
+            // Pixel-art EarthBound utility window buttons along the top of the deck
+            HStack(spacing: compact ? 5 : 7) {
+                DeckPillButton("Menu", icon: .menu, active: false, pixelSize: pillPx) {
                     onPulseButton(.start)
                 }
-                DeckPillButton("Run", icon: "figure.run", active: isAutoRun) {
+                DeckPillButton("Run", icon: .run, active: isAutoRun, pixelSize: pillPx) {
                     onPulseButton(.L)
                 }
                 if !compact {
-                    DeckPillButton("Bike", icon: "bicycle", active: false) {
+                    DeckPillButton("Bike", icon: .bike, active: false, pixelSize: pillPx) {
                         onPulseButton(.Y)
                     }
                 }
-                DeckMomentaryButton(title: "FF", accent: false, isCompact: true) { down in
-                    onHoldButton(.R, down)
+                DeckPillButton("FF", icon: .ff, active: isFastForward, pixelSize: pillPx) {
+                    onToggleFastForward()
                 }
-                .frame(width: compact ? 40 : 48)
+                .frame(width: compact ? 56 : 68)
 
-                Button {
+                EBIconButton(icon: .swap, accessibilityLabel: "Swap Game and Menu", pixelSize: pillPx) {
                     onSwapScreens()
-                } label: {
-                    Image(systemName: "arrow.up.arrow.down")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(Color(white: 0.85))
-                        .frame(width: compact ? 28 : 34, height: compact ? 26 : 30)
-                        .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Swap Game and Menu")
+                .frame(width: compact ? 34 : 40)
 
-                Button {
+                EBIconButton(icon: .more, accessibilityLabel: "Options", pixelSize: pillPx) {
                     onOpenMenu()
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(Color(white: 0.85))
-                        .frame(width: compact ? 28 : 34, height: compact ? 26 : 30)
-                        .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
-                .buttonStyle(.plain)
+                .frame(width: compact ? 34 : 40)
             }
-            .frame(height: compact ? 26 : 30)
+            .frame(height: compact ? 28 : 34)
 
-            // Main thumb row — explicit GeometryReader widths so nothing ever collapses
+            // Main thumb row — generous 38% bottom-left floating stick zone + crisp Back & Talk / OK pads
             GeometryReader { geo in
-                let gap: CGFloat = compact ? 8 : 12
+                let gap: CGFloat = compact ? 8 : 10
                 if showStick {
-                    let stickColW = max(108, geo.size.width * (compact ? 0.36 : 0.32))
+                    let stickColW = max(120, geo.size.width * (compact ? 0.40 : 0.38))
                     HStack(spacing: gap) {
                         TouchAnalogStickView(isAutoRun: isAutoRun) { btn, down in
                             onHoldButton(btn, down)
@@ -73,10 +74,10 @@ struct TouchControlDeck: View {
                         .frame(width: stickColW, height: geo.size.height)
 
                         HStack(spacing: compact ? 6 : 10) {
-                            DeckMomentaryButton(title: "Back", subtitle: "Cancel", accent: false, isCompact: compact) { down in
+                            DeckMomentaryButton(title: "Back", subtitle: nil, accent: false, isCompact: compact) { down in
                                 onHoldButton(.B, down)
                             }
-                            DeckMomentaryButton(title: "Talk / OK", subtitle: "Check", accent: true, isCompact: compact) { down in
+                            DeckMomentaryButton(title: "Talk / OK", subtitle: nil, accent: true, isCompact: compact) { down in
                                 onHoldButton(.A, down)
                             }
                         }
@@ -84,10 +85,10 @@ struct TouchControlDeck: View {
                     }
                 } else {
                     HStack(spacing: gap) {
-                        DeckMomentaryButton(title: "Back", subtitle: "Cancel", accent: false, isCompact: compact) { down in
+                        DeckMomentaryButton(title: "Back", subtitle: nil, accent: false, isCompact: compact) { down in
                             onHoldButton(.B, down)
                         }
-                        DeckMomentaryButton(title: "Talk / OK", subtitle: "Check", accent: true, isCompact: compact) { down in
+                        DeckMomentaryButton(title: "Talk / OK", subtitle: nil, accent: true, isCompact: compact) { down in
                             onHoldButton(.A, down)
                         }
                     }
@@ -97,22 +98,14 @@ struct TouchControlDeck: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .padding(.horizontal, compact ? 10 : 14)
-        .padding(.top, compact ? 8 : 10)
-        .padding(.bottom, compact ? 14 : 18)
-        .background(
-            Color(red: 0.06, green: 0.06, blue: 0.09)
-                .overlay(alignment: .top) {
-                    Rectangle()
-                        .fill(Color.white.opacity(0.10))
-                        .frame(height: 1)
-                }
-        )
+        .padding(.top, compact ? 6 : 8)
+        .padding(.bottom, compact ? 12 : 16)
+        .background(EBCheckerBackground())
     }
 }
 
-/// Floating-origin tactile analog thumbstick for Hybrid mode.
+/// Pixel-art floating-origin tactile analog thumbstick rendered on an integer SNES pixel grid.
 /// Anywhere the touch begins inside the bottom-left zone becomes (0, 0) for the X/Y axes.
-/// Walking vs. running is controlled cleanly by the Run toggle (never silently forces sprint).
 struct TouchAnalogStickView: UIViewRepresentable {
     let isAutoRun: Bool
     let onChange: (EBButton, Bool) -> Void
@@ -168,88 +161,68 @@ struct TouchAnalogStickView: UIViewRepresentable {
         }
 
         override func draw(_ rect: CGRect) {
-            guard let ctx = UIGraphicsGetCurrentContext() else { return }
+            guard let ctx = UIGraphicsGetCurrentContext(), rect.width > 4, rect.height > 4 else { return }
 
-            let gold = UIColor(red: 0.96, green: 0.77, blue: 0.26, alpha: 1.0)
+            let pixelSize: CGFloat = 2.0
+            let pw = max(12, Int((rect.width / pixelSize).rounded()))
+            let ph = max(12, Int((rect.height / pixelSize).rounded()))
+            let sx = CGFloat(pw) / rect.width
+            let sy = CGFloat(ph) / rect.height
+
             let engaged = activeTouch != nil
             let highlightRun = engaged && isAutoRun
 
-            // Subtle touch zone plate so the active bottom-left area is clear at a glance
-            let plate = UIBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), cornerRadius: 16)
-            UIColor.white.withAlphaComponent(engaged ? 0.06 : 0.04).setFill()
-            plate.fill()
-            UIColor.white.withAlphaComponent(engaged ? 0.16 : 0.10).setStroke()
-            plate.lineWidth = 1.0
-            plate.stroke()
+            var c = EBPixelCanvas(width: pw, height: ph)
 
-            let cx = engaged ? stickCenter.x : rect.midX
-            let cy = engaged ? stickCenter.y : rect.midY
-            let r = wellRadius
-            let wellRect = CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2)
+            // Stepped pixel EarthBound window plate
+            let plateBg = engaged ? EBTheme.hexPanel : EBTheme.hexBg2
+            let plateBorder = highlightRun ? EBTheme.hexAccent : (engaged ? EBTheme.hexBorder : EBTheme.hexDim)
+            c.panel(0, 0, pw, ph, bg: plateBg, border: plateBorder, doubleEdge: true)
 
-            // Recessed stick well (centered at touchdown origin while active)
-            ctx.setFillColor(UIColor(red: 0.11, green: 0.12, blue: 0.17, alpha: engaged ? 0.92 : 0.65).cgColor)
-            ctx.fillEllipse(in: wellRect)
+            let cx = Int(((engaged ? stickCenter.x : rect.midX) * sx).rounded())
+            let cy = Int(((engaged ? stickCenter.y : rect.midY) * sy).rounded())
+            let r = max(8, Int((wellRadius * min(sx, sy)).rounded()))
 
-            // Outer rim
-            let rimColor = highlightRun
-                ? gold.withAlphaComponent(0.85)
-                : UIColor.white.withAlphaComponent(engaged ? 0.36 : 0.16)
-            ctx.setStrokeColor(rimColor.cgColor)
-            ctx.setLineWidth(highlightRun ? 2.0 : 1.2)
-            ctx.strokeEllipse(in: wellRect.insetBy(dx: 1, dy: 1))
+            // Pixelated circular recessed well
+            c.fillCircle(cx: cx, cy: cy, r: r, color: EBTheme.hexBarBg)
+            let rimColor = highlightRun ? EBTheme.hexAccent : (engaged ? EBTheme.hexBorder : EBTheme.hexDim)
+            c.strokeCircle(cx: cx, cy: cy, r: r, thickness: 1, color: rimColor)
 
-            // Subtle inner cardinal ticks
-            let tickOuter = r - 5
-            let tickInner = r - 10
-            ctx.setStrokeColor(UIColor.white.withAlphaComponent(engaged ? 0.22 : 0.12).cgColor)
-            ctx.setLineWidth(1.2)
-            for angle in [0.0, .pi * 0.5, .pi, .pi * 1.5] as [CGFloat] {
-                ctx.move(to: CGPoint(x: cx + cos(angle) * tickInner, y: cy + sin(angle) * tickInner))
-                ctx.addLine(to: CGPoint(x: cx + cos(angle) * tickOuter, y: cy + sin(angle) * tickOuter))
-            }
-            ctx.strokePath()
+            // Crisp 1-px cardinal tick marks
+            let tickOuter = max(2, r - 2)
+            let tickInner = max(1, r - 5)
+            let tickCol = engaged ? EBTheme.hexBorder : EBTheme.hexDim
+            c.drawLine(x0: cx, y0: cy - tickOuter, x1: cx, y1: cy - tickInner, thickness: 1, color: tickCol)
+            c.drawLine(x0: cx, y0: cy + tickInner, x1: cx, y1: cy + tickOuter, thickness: 1, color: tickCol)
+            c.drawLine(x0: cx - tickOuter, y0: cy, x1: cx - tickInner, y1: cy, thickness: 1, color: tickCol)
+            c.drawLine(x0: cx + tickInner, y0: cy, x1: cx + tickOuter, y1: cy, thickness: 1, color: tickCol)
 
-            // Thumb cap position
-            let travel = maxTravel
-            let kx = cx + stickOffset.x * travel
-            let ky = cy + stickOffset.y * travel
-            let kr = knobRadius
+            // Thumb cap coordinates in pixel space
+            let travelPx = maxTravel * min(sx, sy)
+            let kx = cx + Int((stickOffset.x * travelPx).rounded())
+            let ky = cy + Int((stickOffset.y * travelPx).rounded())
+            let kr = max(4, Int((knobRadius * min(sx, sy)).rounded()))
 
-            // Subtle stalk shadow connecting (0,0) origin to deflected knob
+            // Pixelated stalk connecting (0,0) origin to deflected cap
             if hypot(stickOffset.x, stickOffset.y) > 0.08 {
-                ctx.setStrokeColor(UIColor.black.withAlphaComponent(0.45).cgColor)
-                ctx.setLineWidth(kr * 0.65)
-                ctx.setLineCap(.round)
-                ctx.move(to: CGPoint(x: cx, y: cy))
-                ctx.addLine(to: CGPoint(x: kx, y: ky))
-                ctx.strokePath()
+                c.drawLine(x0: cx, y0: cy, x1: kx, y1: ky, thickness: max(2, kr / 2), color: EBTheme.hexBg)
             }
 
-            // Thumb cap outer body
-            let knobRect = CGRect(x: kx - kr, y: ky - kr, width: kr * 2, height: kr * 2)
-            let capFill = highlightRun
-                ? UIColor(red: 0.28, green: 0.24, blue: 0.14, alpha: 0.98)
-                : UIColor(red: 0.20, green: 0.21, blue: 0.28, alpha: engaged ? 0.98 : 0.72)
-            ctx.setFillColor(capFill.cgColor)
-            ctx.fillEllipse(in: knobRect)
+            // Pixelated thumb cap + cream/gold pixel rim + dark concave dimple
+            let capFill = (engaged || highlightRun) ? EBTheme.hexPanelHi : EBTheme.hexPanel
+            let capRim = highlightRun ? EBTheme.hexAccent : (engaged ? EBTheme.hexBorder : EBTheme.hexDim)
+            c.fillCircle(cx: kx, cy: ky, r: kr + 1, color: EBTheme.hexBarBg)
+            c.fillCircle(cx: kx, cy: ky, r: kr, color: capFill)
+            c.strokeCircle(cx: kx, cy: ky, r: kr, thickness: 1, color: capRim)
 
-            // Cap rim highlight
-            let capRim = highlightRun
-                ? gold
-                : UIColor.white.withAlphaComponent(engaged ? 0.58 : 0.22)
-            ctx.setStrokeColor(capRim.cgColor)
-            ctx.setLineWidth(highlightRun ? 2.0 : 1.4)
-            ctx.strokeEllipse(in: knobRect.insetBy(dx: 0.8, dy: 0.8))
+            let innerR = max(2, (kr * 55) / 100)
+            c.fillCircle(cx: kx, cy: ky, r: innerR, color: EBTheme.hexBg)
+            c.strokeCircle(cx: kx, cy: ky, r: innerR, thickness: 1, color: EBTheme.hexDim)
 
-            // Concave thumb dimple ring inside the cap
-            let innerR = kr * 0.62
-            let innerRect = CGRect(x: kx - innerR, y: ky - innerR, width: innerR * 2, height: innerR * 2)
-            ctx.setFillColor(UIColor(white: 0.07, alpha: 0.45).cgColor)
-            ctx.fillEllipse(in: innerRect)
-            ctx.setStrokeColor(UIColor.white.withAlphaComponent(0.10).cgColor)
-            ctx.setLineWidth(1.0)
-            ctx.strokeEllipse(in: innerRect)
+            if let cg = c.makeCGImage() {
+                ctx.interpolationQuality = .none
+                UIImage(cgImage: cg).draw(in: rect)
+            }
         }
 
         private func updateStick(for point: CGPoint?) {
@@ -333,46 +306,84 @@ struct TouchAnalogStickView: UIViewRepresentable {
     }
 }
 
-private struct DeckPillButton: View {
+/// Pixel-art EarthBound utility button rendered with EarthBound's real ROM pixel font & stepped pixel corners.
+struct DeckPillButton: View {
     let title: String
-    let icon: String
+    let icon: EBPixelIcon
     let active: Bool
+    let pixelSize: CGFloat
     let action: () -> Void
 
-    init(_ title: String, icon: String, active: Bool = false, action: @escaping () -> Void) {
+    init(_ title: String, icon: EBPixelIcon, active: Bool = false, pixelSize: CGFloat = 1.6, action: @escaping () -> Void) {
         self.title = title
         self.icon = icon
         self.active = active
+        self.pixelSize = pixelSize
         self.action = action
     }
 
     var body: some View {
-        let gold = Color(red: 0.96, green: 0.77, blue: 0.26)
+        let font = EBPixelFont.shared
         Button {
             action()
         } label: {
-            HStack(spacing: 4) {
-                Image(systemName: icon)
-                    .font(.system(size: 10, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 11, weight: .semibold))
-                    .lineLimit(1)
+            EBPixelSurface(pixelSize: pixelSize, fontRevision: font.revision) { c in
+                let bg = active ? EBTheme.hexPanelHi : EBTheme.hexPanel
+                let border = active ? EBTheme.hexAccent : EBTheme.hexBorder
+                let fg = active ? EBTheme.hexAccent : EBTheme.hexText
+                c.panel(0, 0, c.width, c.height, bg: bg, border: border, doubleEdge: false)
+
+                let textW = font.measure(title, scale: 1)
+                let gap = 3
+                let showIcon = (icon.width + gap + textW + 6) <= c.width
+                let totalW = showIcon ? (icon.width + gap + textW) : textW
+                let startX = max(2, (c.width - totalW) / 2)
+
+                if showIcon {
+                    let iy = max(2, (c.height - icon.height) / 2)
+                    c.drawIcon(icon, x: startX, y: iy, color: fg, shadow: nil)
+                }
+                let tx = showIcon ? (startX + icon.width + gap) : startX
+                let ty = max(1, (c.height - font.lineHeight) / 2)
+                font.draw(title, at: tx, y: ty, color: fg, shadow: nil, scale: 1, into: &c)
             }
-            .foregroundStyle(active ? Color.black : Color(white: 0.90))
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(active ? gold : Color.white.opacity(0.10),
-                        in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(active ? gold : Color.white.opacity(0.14), lineWidth: 0.8)
-            )
         }
         .buttonStyle(.plain)
     }
 }
 
-/// Multi-touch UIKit button with zero-latency press and a 75 ms minimum hold floor so quick taps
-/// always register cleanly on the 60 Hz SNES emulator.
+/// Square pixel-art EarthBound icon button (`⇅`, `•••`).
+struct EBIconButton: View {
+    let icon: EBPixelIcon
+    let accessibilityLabel: String
+    let pixelSize: CGFloat
+    let action: () -> Void
+
+    init(icon: EBPixelIcon, accessibilityLabel: String, pixelSize: CGFloat = 1.6, action: @escaping () -> Void) {
+        self.icon = icon
+        self.accessibilityLabel = accessibilityLabel
+        self.pixelSize = pixelSize
+        self.action = action
+    }
+
+    var body: some View {
+        Button {
+            action()
+        } label: {
+            EBPixelSurface(pixelSize: pixelSize, fontRevision: 0) { c in
+                c.panel(0, 0, c.width, c.height, bg: EBTheme.hexPanel, border: EBTheme.hexBorder, doubleEdge: false)
+                let ix = max(2, (c.width - icon.width) / 2)
+                let iy = max(2, (c.height - icon.height) / 2)
+                c.drawIcon(icon, x: ix, y: iy, color: EBTheme.hexText, shadow: nil)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(accessibilityLabel)
+    }
+}
+
+/// Multi-touch UIKit action pad rendered strictly on an integer pixel grid with EarthBound's real ROM font
+/// and stepped double-bevel window borders. Includes a 75 ms hold floor so quick taps register cleanly at 60 Hz.
 struct DeckMomentaryButton: UIViewRepresentable {
     let title: String
     var subtitle: String? = nil
@@ -386,17 +397,27 @@ struct DeckMomentaryButton: UIViewRepresentable {
         v.subtitle = subtitle
         v.accent = accent
         v.isCompact = isCompact
+        v.fontRevision = EBPixelFont.shared.revision
         v.onChange = onChange
         return v
     }
 
     func updateUIView(_ uiView: MomentaryUIView, context: Context) {
+        let rev = EBPixelFont.shared.revision
+        let changed = uiView.title != title
+            || uiView.subtitle != subtitle
+            || uiView.accent != accent
+            || uiView.isCompact != isCompact
+            || uiView.fontRevision != rev
         uiView.title = title
         uiView.subtitle = subtitle
         uiView.accent = accent
         uiView.isCompact = isCompact
+        uiView.fontRevision = rev
         uiView.onChange = onChange
-        uiView.setNeedsDisplay()
+        if changed {
+            uiView.setNeedsDisplay()
+        }
     }
 
     final class MomentaryUIView: UIView {
@@ -404,6 +425,7 @@ struct DeckMomentaryButton: UIViewRepresentable {
         var subtitle: String?
         var accent = false
         var isCompact = false
+        var fontRevision = 0
         var onChange: ((Bool) -> Void)?
 
         private var isDown = false
@@ -425,51 +447,47 @@ struct DeckMomentaryButton: UIViewRepresentable {
         }
 
         override func draw(_ rect: CGRect) {
-            let corner: CGFloat = subtitle == nil ? 8 : (rect.height < 64 ? 12 : 16)
-            let path = UIBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), cornerRadius: corner)
+            guard let ctx = UIGraphicsGetCurrentContext(), rect.width > 4, rect.height > 4 else { return }
 
-            let gold = UIColor(red: 0.96, green: 0.77, blue: 0.26, alpha: 1.0)
-            let fill: UIColor
-            let stroke: UIColor
-            let fg: UIColor
+            // Match the exact pixel grid and crisp single-stroke 2x ROM font of Bash / Goods / PSI / Defend
+            let pixelSize: CGFloat = 1.25
+            let pw = max(12, Int((rect.width / pixelSize).rounded()))
+            let ph = max(12, Int((rect.height / pixelSize).rounded()))
 
-            if accent {
-                fill = isDown ? gold : gold.withAlphaComponent(0.18)
-                stroke = gold.withAlphaComponent(isDown ? 1.0 : 0.65)
-                fg = isDown ? .black : gold
+            let fillHex = isDown ? EBTheme.hexPanelHi : EBTheme.hexPanel
+            let borderHex = (accent || isDown) ? EBTheme.hexAccent : EBTheme.hexBorder
+            let titleHex: UInt32 = accent
+                ? (isDown ? EBTheme.hexBright : EBTheme.hexAccent)
+                : (isDown ? EBTheme.hexAccent : EBTheme.hexText)
+            let subHex: UInt32 = accent
+                ? (isDown ? EBTheme.hexAccent : EBTheme.hexBorder)
+                : (isDown ? EBTheme.hexBorder : EBTheme.hexDim)
+
+            var c = EBPixelCanvas(width: pw, height: ph)
+            c.panel(0, 0, pw, ph, bg: fillHex, border: borderHex, doubleEdge: false)
+
+            let font = EBPixelFont.shared
+            let canDouble = ph >= 32 && (font.measure(title, scale: 2) + 12) <= pw
+            let titleScale = canDouble ? 2 : 1
+            let titleW = font.measure(title, scale: titleScale)
+            let titleH = font.lineHeight * titleScale
+
+            if let sub = subtitle, !sub.isEmpty, ph >= (titleH + font.lineHeight + 8) {
+                let subW = font.measure(sub, scale: 1)
+                let subH = font.lineHeight
+                let gap = 2
+                let totalH = titleH + gap + subH
+                let topY = max(2, (ph - totalH) / 2)
+                font.draw(title, at: max(3, (pw - titleW) / 2), y: topY, color: titleHex, shadow: nil, scale: titleScale, into: &c)
+                font.draw(sub, at: max(3, (pw - subW) / 2), y: topY + titleH + gap, color: subHex, shadow: nil, scale: 1, into: &c)
             } else {
-                fill = isDown ? UIColor.white.withAlphaComponent(0.28) : UIColor.white.withAlphaComponent(0.09)
-                stroke = UIColor.white.withAlphaComponent(isDown ? 0.65 : 0.18)
-                fg = UIColor(white: 0.92, alpha: 1.0)
+                let topY = max(2, (ph - titleH) / 2)
+                font.draw(title, at: max(3, (pw - titleW) / 2), y: topY, color: titleHex, shadow: nil, scale: titleScale, into: &c)
             }
 
-            fill.setFill()
-            path.fill()
-            stroke.setStroke()
-            path.lineWidth = isDown ? 1.8 : 1.1
-            path.stroke()
-
-            let titleFont = UIFont.systemFont(
-                ofSize: subtitle == nil ? 11 : (rect.height < 64 ? 13 : (isCompact ? 14 : 17)),
-                weight: .bold
-            )
-            let titleAttrs: [NSAttributedString.Key: Any] = [.font: titleFont, .foregroundColor: fg]
-            let titleStr = title as NSString
-            let tSize = titleStr.size(withAttributes: titleAttrs)
-
-            if let sub = subtitle, rect.height >= 48 {
-                let subFont = UIFont.systemFont(ofSize: rect.height < 64 ? 9.5 : (isCompact ? 10 : 11), weight: .medium)
-                let subColor = isDown && accent ? UIColor.black.withAlphaComponent(0.7) : fg.withAlphaComponent(0.65)
-                let subAttrs: [NSAttributedString.Key: Any] = [.font: subFont, .foregroundColor: subColor]
-                let subStr = sub as NSString
-                let sSize = subStr.size(withAttributes: subAttrs)
-                let gap: CGFloat = rect.height < 64 ? 1 : 2
-                let totalH = tSize.height + sSize.height + gap
-                let topY = rect.midY - totalH * 0.5
-                titleStr.draw(at: CGPoint(x: rect.midX - tSize.width * 0.5, y: topY), withAttributes: titleAttrs)
-                subStr.draw(at: CGPoint(x: rect.midX - sSize.width * 0.5, y: topY + tSize.height + gap), withAttributes: subAttrs)
-            } else {
-                titleStr.draw(at: CGPoint(x: rect.midX - tSize.width * 0.5, y: rect.midY - tSize.height * 0.5), withAttributes: titleAttrs)
+            if let cg = c.makeCGImage() {
+                ctx.interpolationQuality = .none
+                UIImage(cgImage: cg).draw(in: rect)
             }
         }
 
@@ -516,19 +534,21 @@ struct DeckMomentaryButton: UIViewRepresentable {
     }
 }
 
-/// Ultra-slim zero-overlap bottom rail for closed-screen / compact landscape.
+/// Ultra-slim zero-overlap pixelated EarthBound bottom rail for closed-screen / compact landscape.
 /// Sits strictly inside the natural letterbox strip below the full-width 16:9 game screen;
 /// movement is handled directly via touch + hold anywhere on the game screen, freeing the
-/// entire rail for generous utility and Back / Talk buttons.
+/// entire rail for generous pixelated utility toggles and Back / Talk buttons.
 struct CompactLandscapeRail: View {
     let controllerOnly: Bool
     let controllerName: String?
     let isAutoRun: Bool
+    let isFastForward: Bool
     let companionOpen: Bool
     let leadingInset: CGFloat
     let trailingInset: CGFloat
     let onHoldButton: (EBButton, Bool) -> Void
     let onPulseButton: (EBButton) -> Void
+    let onToggleFastForward: () -> Void
     let onToggleCompanion: () -> Void
     let onOpenMenu: () -> Void
 
@@ -538,37 +558,36 @@ struct CompactLandscapeRail: View {
                 HStack(spacing: 8) {
                     DeckPillButton(
                         companionOpen ? "Game" : "Companion",
-                        icon: companionOpen ? "gamecontroller" : "square.grid.2x2",
+                        icon: companionOpen ? .game : .companion,
                         active: companionOpen
                     ) {
                         onToggleCompanion()
                     }
-                    .frame(width: 112)
+                    .frame(width: 118)
 
-                    DeckPillButton("Run", icon: "figure.run", active: isAutoRun) {
+                    DeckPillButton("Run", icon: .run, active: isAutoRun) {
                         onPulseButton(.L)
                     }
-                    .frame(width: 72)
+                    .frame(width: 74)
+
+                    DeckPillButton("FF", icon: .ff, active: isFastForward) {
+                        onToggleFastForward()
+                    }
+                    .frame(width: 60)
 
                     Spacer(minLength: 8)
 
                     if let name = controllerName {
                         Label(name, systemImage: "gamecontroller.fill")
                             .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(Color(red: 0.96, green: 0.77, blue: 0.26))
+                            .foregroundStyle(EBTheme.accent)
                             .lineLimit(1)
                     }
 
-                    Button {
+                    EBIconButton(icon: .more, accessibilityLabel: "Options") {
                         onOpenMenu()
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(Color(white: 0.85))
-                            .frame(width: 34, height: 26)
-                            .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .frame(width: 36, height: 28)
                 }
                 .padding(.vertical, 6)
             } else {
@@ -579,48 +598,41 @@ struct CompactLandscapeRail: View {
                     let actionsW: CGFloat = round(w * 0.50)
 
                     HStack(spacing: gap) {
-                        // Left half: expanded 2-row utility cluster
-                        VStack(spacing: 6) {
-                            HStack(spacing: 6) {
+                        // Left half: expanded 2-row pixelated EarthBound utility buttons
+                        VStack(spacing: 5) {
+                            HStack(spacing: 5) {
                                 DeckPillButton(
                                     companionOpen ? "Game" : "Companion",
-                                    icon: companionOpen ? "gamecontroller" : "square.grid.2x2",
+                                    icon: companionOpen ? .game : .companion,
                                     active: companionOpen
                                 ) {
                                     onToggleCompanion()
                                 }
-                                DeckPillButton("Run", icon: "figure.run", active: isAutoRun) {
+                                DeckPillButton("Run", icon: .run, active: isAutoRun) {
                                     onPulseButton(.L)
                                 }
                                 .frame(width: max(84, w * 0.14))
                             }
                             .frame(maxHeight: .infinity)
 
-                            HStack(spacing: 6) {
-                                DeckPillButton("Menu", icon: "line.3.horizontal", active: false) {
+                            HStack(spacing: 5) {
+                                DeckPillButton("Menu", icon: .menu, active: false) {
                                     onPulseButton(.start)
                                 }
-                                DeckMomentaryButton(title: "FF", accent: false, isCompact: true) { down in
-                                    onHoldButton(.R, down)
+                                DeckPillButton("FF", icon: .ff, active: isFastForward) {
+                                    onToggleFastForward()
                                 }
-                                .frame(width: max(58, w * 0.10))
-                                Button {
+                                .frame(width: max(64, w * 0.11))
+                                EBIconButton(icon: .more, accessibilityLabel: "Options") {
                                     onOpenMenu()
-                                } label: {
-                                    Image(systemName: "ellipsis")
-                                        .font(.system(size: 13, weight: .bold))
-                                        .foregroundStyle(Color(white: 0.88))
-                                        .frame(width: max(46, w * 0.08))
-                                        .frame(maxHeight: .infinity)
-                                        .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                                 }
-                                .buttonStyle(.plain)
+                                .frame(width: max(46, w * 0.08))
                             }
                             .frame(maxHeight: .infinity)
                         }
                         .frame(maxWidth: .infinity, maxHeight: h)
 
-                        // Right half: generous Back + Talk / OK action pads
+                        // Right half: generous pixelated Back + Talk / OK action pads
                         HStack(spacing: 8) {
                             DeckMomentaryButton(title: "Back", subtitle: "Cancel", accent: false, isCompact: true) { down in
                                 onHoldButton(.B, down)
@@ -640,13 +652,6 @@ struct CompactLandscapeRail: View {
         }
         .padding(.leading, max(12, leadingInset))
         .padding(.trailing, max(12, trailingInset))
-        .background(
-            Color(red: 0.05, green: 0.05, blue: 0.08)
-                .overlay(alignment: .top) {
-                    Rectangle()
-                        .fill(Color.white.opacity(0.10))
-                        .frame(height: 0.5)
-                }
-        )
+        .background(EBCheckerBackground())
     }
 }

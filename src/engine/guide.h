@@ -52,6 +52,9 @@ class Guide {
   void onTextChar(uint8_t code, Tracker& t);
   // Unlocks and completes missions whose conditions now hold.
   std::vector<GuideEvent> evaluate(const GameData& g, Tracker& t) const;
+  // The player ticks or unticks a mission by hand. Unticking also takes back what that tick
+  // brought (steps it closed, missions it revealed) unless the game itself has done them.
+  void setTicked(const Objective& o, bool on, const GameData& g, Tracker& t) const;
   int currentChapter(const Tracker& t) const;   // furthest chapter with an unlocked mission
   bool chapterVisible(int i, const Tracker& t) const;
   void counts(const Tracker& t, int& mainDone, int& mainTotal, int& sideDone, int& sideTotal) const;
@@ -67,6 +70,9 @@ class Guide {
 
  private:
   bool holds(const Cond& c, const GameData& g, const Tracker& t) const;
+  void catchUp(const GameData& g, Tracker& t) const;   // a save not watched being played: see evaluate()
+  bool unlockHolds(const Objective& o, const GameData& g, const Tracker& t) const;   // as evaluate() opens it
+  bool finishHolds(const Objective& o, const GameData& g, const Tracker& t) const;  // as evaluate() closes it
   std::pair<int, int> count(const Cond& c, const GameData& g, const Tracker& t) const;
   std::vector<Chapter> ch_;
   std::vector<std::string> phrases_;   // every text trigger, normalised

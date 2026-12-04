@@ -73,11 +73,13 @@ static void ppu_prepareLine(Ppu* ppu, int y);
 static void ppu_evaluateSprites(Ppu* ppu, int line);
 static uint16_t ppu_getVramRemap(Ppu* ppu);
 
-// Bit 7-i of a byte in byte i (see ppu_getPixelForBgLayer). Filled once, by ppu_init.
+// Bit 7-i of a byte in byte i (see ppu_getPixelForBgLayer). Filled once, by the first
+// ppu_init: a second emulator made later (the launcher art) leaves it alone while the game's
+// reads it.
 static uint64_t planeSpread[256];
 
 Ppu* ppu_init(Snes* snes) {
-  for(int v = 0; v < 256; v++) {
+  if(planeSpread[255] == 0) for(int v = 0; v < 256; v++) {
     uint64_t s = 0;
     for(int i = 0; i < 8; i++) s |= (uint64_t)((v >> (7 - i)) & 1) << (8 * i);
     planeSpread[v] = s;

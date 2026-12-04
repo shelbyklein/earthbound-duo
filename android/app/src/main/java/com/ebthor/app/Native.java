@@ -18,6 +18,11 @@ final class Native {
     static native void setBottomDim(boolean on);   // idle dimming for the lower panel
     static native boolean takeImportRequest();   // the player tapped Import a save file
     static native int importSave(byte[] data);   // null = could not be read; 0 = imported
+    // Launcher art (MainActivity.makeLauncherArt, ArtProvider): made from the game
+    static native boolean makeLauncherArt(String romPath, String outDir);   // blocks about a minute
+    static native void cancelLauncherArt();
+    static native boolean takeArtRequest();      // the player tapped Make them again
+    static native void setArtState(int state);   // 0 not yet, 1 making, 2 ready, 3 failed, 4 not made (declined)
     // RetroAchievements (see MainActivity.pumpAchievements)
     static native String[] takeHttpRequest();   // {id, url, post, content type, user agent, "1" = picture}, or null
     static native void httpDone(int id, int status, byte[] body);   // status < 0: no connection
@@ -25,6 +30,7 @@ final class Native {
     static native boolean takeLoginRequest();    // the player tapped Sign in
     static native void raLogin(String user, String password);
     static native int takeHaptic();     // vibration the game asked for (MainActivity.playHaptic), 0 = none
+    static native boolean beforePlay();   // no save loaded yet: title, its demo or file select
     static native int stillSeconds();   // how long the game picture has stayed nearly still
     static native int topWidth();
     static native int topHeight();

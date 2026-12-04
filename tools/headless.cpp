@@ -16,6 +16,7 @@
 #include "cheats.h"
 #include "areas.h"
 #include "icons.h"
+#include "launcher_art.h"
 extern "C" {
 #include "snes.h"
 int ppu_windowEdge(Ppu* ppu, int w, bool left, int y);
@@ -99,6 +100,8 @@ static void raServe() {
     eng.achievements().requestDone(q.id, body.empty() ? 404 : 200, body);
   }
 }
+static void writePng(const std::string& name, const uint32_t* p, int w, int h, int scale);
+static int g_textId = -1;   // textsweep: the text on screen (named in WIDEMOVE lines)
 static void frame() {
   static const bool god = getenv("GOD") != nullptr;   // tests: the party's HP kept full
   if (god) {
@@ -111,11 +114,52 @@ static void frame() {
     for (int id = 0; id < 4; id++) { uint32_t c = 0x99CE + 95 * id; w16(c + 69, 900); w16(c + 71, 900); for (int k = 0; k < 7; k++) r[c + 14 + k] = 0; }
   }
   eng.runFrame();
+  static const bool goodsLog = getenv("GOODSLOG") != nullptr;   // tests: Use / Give / Drop as it goes
+  if (goodsLog) { static std::string was; std::string g = eng.goodsDebug(); if (g != was) printf("f%u %s\n", (unsigned)snes->frames, g.c_str()); was = g; }
   raServe();
   static const bool hapLog = getenv("HAPLOG") != nullptr;   // tests: each vibration the app would play
   if (int h = eng.ui().takeHaptic(); h && hapLog) printf("haptic %d at frame %d\n", h, (int)snes->frames);
   eng.audio(audio, 800);
   recordFrame();
+  // WIDECHECK=1: any word of the wide message box that moves while it stays up (a sweep's
+  // whole run), and the frames it happened on
+  static const bool wideCheck = getenv("WIDECHECK") != nullptr;
+  // SHOTRANGE="from to": the top screen on each of those frames (fr_<frame>.png)
+  static unsigned shotFrom = 0, shotTo = 0;
+  static const bool shotRange = getenv("SHOTRANGE") && sscanf(getenv("SHOTRANGE"), "%u %u", &shotFrom, &shotTo) == 2;
+  if (shotRange && snes->frames >= shotFrom && snes->frames <= shotTo) {
+    char nm[48]; snprintf(nm, sizeof nm, "fr_%u", (unsigned)snes->frames);
+    writePng(nm, eng.topPixels(), eng.topW(), eng.topH(), 1);
+  }
+  if (wideCheck) {
+    static std::map<std::pair<int, int>, std::pair<int, int>> was;
+    static int pages = -1;
+    const auto& g = eng.wideBox().geom();
+    if (!eng.wideBox().active()) { was.clear(); return; }
+    if (g.pages != pages) { was.clear(); pages = g.pages; }
+    std::map<std::pair<int, int>, std::pair<int, int>> now;
+    for (const auto& w : g.words) now[{w[0], w[1]}] = {w[2], w[3]};
+    // WIDESHOT=1 too: the top screen just before and as the words moved
+    static const bool wideShot = getenv("WIDESHOT") != nullptr;
+    static std::vector<uint32_t> prev;
+    bool moved = false;
+    for (const auto& kv : now) {
+      auto it = was.find(kv.first);
+      if (it != was.end() && it->second.first == kv.second.first && it->second.second != kv.second.second) {
+        printf("WIDEMOVE f%u line %d col %d x %d -> %d text %d\n", (unsigned)snes->frames, kv.first.first, kv.first.second, it->second.second, kv.second.second, g_textId);
+        moved = true;
+      }
+    }
+    if (wideShot) {
+      if (moved && !prev.empty()) {
+        char nm[64];
+        snprintf(nm, sizeof nm, "wm_f%u_a", (unsigned)snes->frames); writePng(nm, prev.data(), eng.topW(), eng.topH(), 1);
+        snprintf(nm, sizeof nm, "wm_f%u_b", (unsigned)snes->frames); writePng(nm, eng.topPixels(), eng.topW(), eng.topH(), 1);
+      }
+      prev.assign(eng.topPixels(), eng.topPixels() + eng.topW() * eng.topH());
+    }
+    was.swap(now);
+  }
 }
 static void writePng(const std::string& name, const uint32_t* p, int w, int h, int scale) {
   std::vector<uint8_t> rgb(w * scale * h * scale * 3);
@@ -273,7 +317,7 @@ int main(int argc, char** argv) {
       for (int b = 4; b <= 7; b++) snes_setButtonState(snes, 1, b, false);
       snes_loadState(snes, base.data(), n);
     }
-    else if (cmd == "teleports") { for (auto& d : eng.game().teleportDests()) printf("teleport %s flag %x %s\n", d.name.c_str(), d.flag, eng.game().eventFlag(d.flag) ? "open" : "closed"); }
+    else if (cmd == "teleports") { for (auto& d : eng.game().teleportDests()) { printf("teleport %s flag %x %s\n", d.name.c_str(), d.flag, eng.game().eventFlag(d.flag) ? "open" : "closed"); printf("  at %d %d\n", d.x, d.y); } }
     else if (cmd == "compendium") {   // compendium: done/total, and each entry still listed but not done
       auto& g = eng.game(); auto& t = eng.tracker();
       int d, n; t.compendium(g, d, n);
@@ -305,6 +349,71 @@ int main(int argc, char** argv) {
       for (int i = 1; i <= n; i++) eng.touch(x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n, 1);
       eng.touch(x1, y1, 2);
     }
+    else if (cmd == "findgroup") {   // findgroup word: enemy groups whose line-up has an enemy with that word in its name
+      std::string wd; is >> wd; const uint8_t* rom = snes->cart->rom;
+      for (int g = 0; g < 484; g++) {
+        const uint8_t* e = rom + 0x10C60D + g * 8;
+        uint32_t p = (e[0] | e[1] << 8 | e[2] << 16) - 0xC00000;
+        if (p >= 0x2FFFF0) continue;
+        std::string line; bool hit = false;
+        for (int k = 0; k < 8 && rom[p] != 0xFF; k++, p += 3) {
+          int cnt = rom[p], id = rom[p + 1] | rom[p + 2] << 8;
+          const std::string& nm = eng.game().enemyName(id);
+          if (nm.find(wd) != std::string::npos) hit = true;
+          line += " " + std::to_string(cnt) + "x " + nm;
+        }
+        if (hit) printf("group %d:%s\n", g, line.c_str());
+      }
+      fflush(stdout);
+    }
+    else if (cmd == "findzone") {   // findzone M (hex): every 256x128 sector of music zone M
+      std::string m; is >> m; int mz = std::stoi(m, nullptr, 16);
+      for (int y = 64; y < 10240; y += 128)
+        for (int x = 128; x < 8192; x += 256)
+          if (eng.game().sectorMusic(x, y) == mz) printf("zone %x sector %d,%d\n", mz, x, y);
+      fflush(stdout);
+    }
+    else if (cmd == "roam") {   // roam N seed: wander on the Map tab, win any battle (enemies to 1 HP, mash A); log the map recorder and battles
+      int n, seed; is >> n >> seed; unsigned rng = (unsigned)seed;
+      const char* dirs[4] = {"UP", "DOWN", "LEFT", "RIGHT"};
+      int dir = 0, lx = -1, ly = -1, still = 0; bool inB = false; std::string last; unsigned ch = eng.worldMap().changes(); int lastRec = 0;
+      eng.ui().setTab(2);
+      for (int f = 0; f < n; f++) {
+        bool b = eng.ui().screen() == ebt::Screen::Battle;
+        if (b != inB) { printf("roam f%d %s pos %d,%d\n", f, b ? "BATTLE" : "battle over", eng.game().posX(), eng.game().posY()); inB = b; for (auto d : dirs) eng.setButton(btn.at(d), false); }
+        if (b) {
+          for (int s = 8; s < 32; s++) {
+            uint8_t* r = snes->ram; uint32_t a = 0x9FAC + s * 0x4E;
+            if (r[a + 0x0C] && r[a + 0x0E] && (r[a + 0x11] | r[a + 0x12] << 8) > 1) { r[a + 0x11] = 1; r[a + 0x12] = 0; r[a + 0x13] = 1; r[a + 0x14] = 0; }
+          }
+          eng.setButton(btn.at("A"), f % 16 < 3);
+        } else {
+          eng.setButton(btn.at("A"), false);
+          int x = eng.game().posX(), y = eng.game().posY();
+          still = (x == lx && y == ly) ? still + 1 : 0; lx = x; ly = y;
+          if (f % 60 == 0 || still > 8) { eng.setButton(btn.at(dirs[dir]), false); rng = rng * 1103515245u + 12345u; dir = (rng >> 16) % 4; eng.setButton(btn.at(dirs[dir]), true); still = 0; }
+          if (f % 200 == 7) eng.setButton(btn.at("B"), true); else eng.setButton(btn.at("B"), false);   // close any text
+        }
+        frame();
+        bool rec = eng.worldMap().changes() != ch; ch = eng.worldMap().changes(); if (rec) lastRec = f;
+        std::string s = eng.mapDebug() + " kind " + std::to_string(eng.ui().mapKind());
+        if (getenv("ROAMSHOT") && f % 150 == 0) writePng("roam_" + std::to_string(seed) + "_" + std::to_string(f), eng.bottomPixels(), eng.bottomW(), eng.bottomH(), 1);
+        if (!b && (s != last || f % 120 == 0)) { printf("roam f%d pos %d,%d %s lastrec %d\n", f, eng.game().posX(), eng.game().posY(), s.c_str(), f - lastRec); last = s; }
+      }
+      for (auto d : dirs) eng.setButton(btn.at(d), false);
+      fflush(stdout);
+    }
+    else if (cmd == "mapdbg") {   // mapdbg N: N frames; print the map recorder's state each time it changes, and each map change
+      int n; is >> n; std::string last; unsigned ch = eng.worldMap().changes();
+      for (int f = 0; f < n; f++) {
+        frame();
+        std::string s = eng.mapDebug() + " kind " + std::to_string(eng.ui().mapKind());
+        bool rec = eng.worldMap().changes() != ch; ch = eng.worldMap().changes();
+        if (s != last || (rec && f % 30 == 0)) { printf("mapdbg f%d pos %d,%d %s%s\n", f, eng.game().posX(), eng.game().posY(), s.c_str(), rec ? " REC" : ""); last = s; }
+      }
+      fflush(stdout);
+    }
+    else if (cmd == "goods") { ebt::GoodsRequest r; is >> r.member >> r.slot >> r.action >> r.target; eng.ui().requestGoods(r); }
     else if (cmd == "tap") { int x, y; is >> x >> y; eng.touch(x, y, 0); eng.touch(x, y, 2); }
     else if (cmd == "ui") { int a; is >> a; eng.uiAction((ebt::UiAction)a); }
     else if (cmd == "poke") { unsigned a, v; is >> std::hex >> a >> v; snes->ram[a & 0x1ffff] = v; }
@@ -602,6 +711,109 @@ int main(int argc, char** argv) {
         printf("uiaudit %s texts %zu panels %zu issues %d\n", where.c_str(), au.texts.size(), au.panels.size(), issues);
       }
       if (comp) ui.setTab(tabWas);
+      fflush(stdout);
+    }
+    else if (cmd == "tapsweep") {   // tapsweep label [depth] [maxnodes]: tap every target on the bottom screen, and on what those taps open
+      std::string label; int depth = 2, maxNodes = 120; is >> label >> depth >> maxNodes;
+      static const char* kindName[] = {"Tab","Member","ChapPrev","ChapNext","ChapAuto","Objective","StatsPage","Key","Button","Check","Hint","Toast","Slot","Pin","Zoom","Recenter","ShowOnMap","StateSave","StateLoad","BattleCmd","Pad","Toggle","SetPage","Enemy","MenuItem","GoodsView","EquipSlot","EquipPick","ItemCell","Foe","Import","Cheat","MapHintOk","MapPopClose","AdvPage","Photo","PhotoClose","JTool","StoreItem","Travel","TravelPick","Ra"};
+      auto kn = [&](int k) { return k >= 0 && k < (int)(sizeof kindName / sizeof *kindName) ? kindName[k] : "?"; };
+      auto skip = [&](int k) { return !strcmp(kn(k), "Import") || !strcmp(kn(k), "Ra"); };   // file picker, network sign-in
+      auto undoable = [&](int k) { for (const char* n : {"Check","Hint","Toggle","Cheat"}) if (!strcmp(kn(k), n)) return true; return false; };
+      struct Snap { std::string st; ebt::Tracker trk; std::shared_ptr<ebt::BottomUI> ui; std::string path; int depth; };
+      int snapN = 0;
+      auto take = [&](const std::string& path, int d) {
+        Snap s; s.st = outdir + "/ts_" + label + "_" + std::to_string(snapN++) + ".st"; eng.saveState(s.st);
+        s.trk = eng.tracker(); s.ui = std::make_shared<ebt::BottomUI>(eng.ui()); s.path = path; s.depth = d; return s; };
+      auto put = [&](const Snap& s) { eng.loadState(s.st); eng.tracker() = s.trk; eng.ui().restoreFrom(*s.ui); };
+      auto trkKey = [&]() { auto& t = eng.tracker(); std::string k;
+        for (auto* st : {&t.done, &t.unlocked, &t.hints, &t.ticked, &t.unticked}) { for (auto& x : *st) k += x + ","; k += "|"; } return k; };
+      std::set<std::string> issuesSeen;
+      std::set<uint64_t> screensSeen;
+      // Draw the companion as it is now (a fixed frame count, so animation does not count as change)
+      auto render = [&](ebt::Canvas& cv, bool audit, const std::string& where) {
+        ebt::DrawAudit au; if (audit) cv.setAudit(&au);
+        eng.ui().draw(cv, 1000); cv.setAudit(nullptr);
+        int n = 0;
+        if (audit) {
+          std::vector<int> shown(au.texts.size()); for (int o : au.owner) if (o >= 0) shown[o]++;
+          auto say = [&](const char* kind, const std::string& s, const std::string& more) {
+            std::string key = std::string(kind) + s + more;
+            if (issuesSeen.insert(key).second) { printf("ts %s %s %s \"%s\"%s\n", label.c_str(), where.c_str(), kind, s.c_str(), more.c_str()); n++; } };
+          for (size_t ti = 0; ti < au.texts.size(); ti++) {
+            auto& x = au.texts[ti]; if (x.x1 < 0 || !shown[ti]) continue;
+            if (x.cut && x.y1 < cv.h() - 16) say("CUT", x.s, " at " + std::to_string(x.x0) + "," + std::to_string(x.y0) + "-" + std::to_string(x.x1) + "," + std::to_string(x.y1));   // (not a line running off the bottom of a scrolling list)
+            const ebt::DrawAudit::Panel* best = nullptr;
+            for (size_t pi = 0; pi < x.panels && pi < au.panels.size(); pi++) { auto& p = au.panels[pi]; if (x.x0 >= p.x && x.y0 >= p.y && x.x0 < p.x + p.w && x.y0 < p.y + p.h) best = &p; }
+            if (best && (x.x1 > best->x + best->w - 2 || x.y1 > best->y + best->h - 2)) say("SPILL", x.s, "");
+          }
+          for (auto& o : au.overlaps) say("OVERLAP", au.texts[o.first].s, " / \"" + au.texts[o.second].s + "\"");
+        }
+        return n;
+      };
+      auto hashOf = [&](const ebt::Canvas& cv) { uint64_t h = 1469598103934665603ull; const uint32_t* p = cv.data();
+        for (int i = 0; i < cv.w() * cv.h(); i++) { h ^= p[i]; h *= 1099511628211ull; } return h ^ (uint64_t)eng.ui().screen() * 31; };
+      auto blank = [&](const ebt::Canvas& cv) { const uint32_t* p = cv.data(); for (int i = 1; i < cv.w() * cv.h(); i++) if (p[i] != p[0]) return false; return true; };
+      auto tapAt = [&](int x, int y) { eng.touch(x, y, 0); frame(); eng.touch(x, y, 2); for (int i = 0; i < 20; i++) frame(); };
+      std::vector<Snap> queue; queue.push_back(take("", 0));
+      int taps = 0, problems = 0;
+      for (size_t qi = 0; qi < queue.size(); qi++) {
+        Snap node = queue[qi];
+        put(node);
+        ebt::Canvas c0(eng.bottomW(), eng.bottomH());
+        std::string here = node.path.empty() ? "base" : node.path;
+        problems += render(c0, true, here);
+        uint64_t h0 = hashOf(c0); screensSeen.insert(h0);
+        if (blank(c0) && eng.ui().screen() == ebt::Screen::Companion) { printf("ts %s %s BLANK\n", label.c_str(), here.c_str()); problems++; }
+        auto hits = eng.ui().hitList();
+        std::string k0 = trkKey();
+        for (size_t hi = 0; hi < hits.size(); hi++) {
+          auto h = hits[hi];
+          if (skip(h.kind) || h.w <= 0 || h.h <= 0) continue;
+          put(node);
+          { ebt::Canvas cx(eng.bottomW(), eng.bottomH()); render(cx, false, ""); }   // (rebuild the targets after the restore)
+          int cx = h.x + h.w / 2, cy = h.y + std::min(h.h / 2, 12);
+          std::string what = here + ">" + kn(h.kind) + std::to_string(h.arg) + "@" + std::to_string(cx) + "," + std::to_string(cy);
+          tapAt(cx, cy); taps++;
+          ebt::Canvas c1(eng.bottomW(), eng.bottomH());
+          problems += render(c1, true, what);
+          uint64_t h1 = hashOf(c1);
+          if (blank(c1) && eng.ui().screen() == ebt::Screen::Companion) { printf("ts %s %s BLANK\n", label.c_str(), what.c_str()); problems++; }
+          bool changed = h1 != h0 || trkKey() != k0;
+          if (!changed && getenv("TSDEAD")) printf("ts %s %s dead\n", label.c_str(), what.c_str());
+          if (undoable(h.kind)) {   // a second tap at the same place must take it back
+            auto after = eng.ui().hitList();
+            bool same = false;
+            for (auto& a : after) if (a.kind == h.kind && a.arg == h.arg) { same = cx >= a.x && cy >= a.y && cx < a.x + a.w && cy < a.y + a.h;   // still under the finger
+              if (!same) { printf("ts %s %s MOVED to %d,%d %dx%d\n", label.c_str(), what.c_str(), a.x, a.y, a.w, a.h); problems++; ebt::Canvas cm(eng.bottomW(), eng.bottomH()); render(cm, false, ""); writePng("ts_" + label + "_mv" + std::to_string(taps), cm.data(), cm.w(), cm.h(), 2); } break; }
+            tapAt(cx, cy);
+            ebt::Canvas c2(eng.bottomW(), eng.bottomH()); render(c2, false, "");
+            if (trkKey() != k0) { printf("ts %s %s NOT_UNDONE (missions)\n", label.c_str(), what.c_str()); problems++; }
+            else if (hashOf(c2) != h0) { printf("ts %s %s NOT_UNDONE (screen)\n", label.c_str(), what.c_str()); problems++;
+              writePng("ts_" + label + "_nu" + std::to_string(taps), c2.data(), c2.w(), c2.h(), 2); }
+            (void)same;
+            continue;
+          }
+          if (changed && node.depth < depth && !screensSeen.count(h1) && (int)queue.size() < maxNodes) {
+            screensSeen.insert(h1);
+            queue.push_back(take(what, node.depth + 1));
+          }
+        }
+        fflush(stdout);
+      }
+      printf("ts %s done: %zu screens, %d taps, %d problems\n", label.c_str(), queue.size(), taps, problems);
+      for (auto& s : queue) remove(s.st.c_str());
+      fflush(stdout);
+    }
+    else if (cmd == "missions") {   // missions label: per chapter, the missions still open, and the counts
+      std::string label; is >> label;
+      auto& t = eng.tracker(); auto& gd = eng.guide();
+      int md, mt, sd, st; gd.counts(t, md, mt, sd, st);
+      int mel = 0; for (auto& p : t.heard) mel += p.rfind("recordedthemelodyof", 0) == 0;
+      printf("missions %s: main %d/%d side %d/%d melodies %d items %d beaten %d catchup %d chapter %d\n", label.c_str(), md, mt, sd, st, mel,
+             t.itemsHeldCount(eng.game()), t.enemiesSeenCount(eng.game()), (int)t.catchUp, gd.currentChapter(t) + 1);
+      for (size_t ci = 0; ci < gd.chapters().size(); ci++)
+        for (auto& o : gd.chapters()[ci].objs)
+          if (t.unlocked.count(o.id) && !t.done.count(o.id) && !o.side) printf("  open ch%zu %s %s\n", ci + 1, o.step() ? "step" : "MAIN", o.id.c_str());
       fflush(stdout);
     }
     else if (cmd == "resumeshot") {   // resumeshot name: the title's bottom screen with "Continue where you left off"
@@ -1252,6 +1464,7 @@ int main(int argc, char** argv) {
         int cfg = 0x0F8985 + id * 17; uint32_t tp = rom[cfg + 9] | rom[cfg + 10] << 8 | rom[cfg + 11] << 16;
         if (tp < 0xC00000 || std::find(seen.begin(), seen.end(), tp) != seen.end()) continue;
         seen.push_back(tp);
+        g_textId = id;
         eng.loadState(base);
         const uint8_t code[6] = {0x0A, (uint8_t)tp, (uint8_t)(tp >> 8), (uint8_t)(tp >> 16), 0x00, 0x02};
         for (int i = 0; i < 6; i++) rom[0x07c58f + i] = code[i];
@@ -1301,6 +1514,7 @@ int main(int argc, char** argv) {
       while (!r.item.empty() && r.item[0] == ' ') r.item.erase(0, 1);
       eng.ui().requestEquip(r);
     }
+    else if (cmd == "artstate") { int s2 = 0, p = 0; is >> s2 >> p; eng.ui().setArtState(s2); eng.ui().artProgress()->store(p); }
     else if (cmd == "debug") { eng.ui().setDebugTools(true); }
     else if (cmd == "judder") { std::string j = eng.takeJudderNote(); if (!j.empty()) printf("%s\n", j.c_str()); }
     else if (cmd == "lag") { printf("lag %d %d\n", snes->ppu->rawFixX, snes->ppu->rawFixY); }
@@ -1319,6 +1533,96 @@ int main(int argc, char** argv) {
     }
     else if (cmd == "ram") { unsigned a, n; is >> std::hex >> a >> n; printf("%05x:", a); for (unsigned i = 0; i < n; i++) printf(" %02x", snes->ram[(a + i) & 0x1ffff]); printf("\n"); }
     else if (cmd == "dumpram") { std::string n; is >> n; std::ofstream(n, std::ios::binary).write((char*)snes->ram, 0x20000); }
+    else if (cmd == "titledump") {   // titledump from to step: a fresh copy of the game from power-on, its frames as PNGs
+      int a = 0, b = 0, st = 30, wd = 0; is >> a >> b >> st >> wd;
+      ebt::launcher_art::boot(rom, b, [&](int n, const uint32_t* px) { if (n >= a && (n - a) % st == 0) { char nm[64]; snprintf(nm, sizeof nm, "title_%05d", n); writePng(nm, px, 256 + 2 * wd, 224, 1); } return true; }, wd);
+    }
+    else if (cmd == "titleaudio") {   // titleaudio from to name: the sound from power-on, frames [from, to), as outdir/name.wav, with loudness per second
+      int a = 0, b = 0; std::string nm; is >> a >> b >> nm; std::vector<int16_t> all; double acc = 0; int k = 0;
+      ebt::launcher_art::listen(rom, b, [&](int n, const int16_t* s) {
+        for (int i = 0; i < ebt::launcher_art::kAudioPerFrame * 2; i++) acc += (double)s[i] * s[i];
+        if (++k == 30) { printf("f%5d rms %6.0f\n", n, sqrt(acc / (30.0 * ebt::launcher_art::kAudioPerFrame * 2))); acc = 0; k = 0; }
+        if (n >= a) all.insert(all.end(), s, s + ebt::launcher_art::kAudioPerFrame * 2);
+        return true; });
+      ebt::launcher_art::writeWav(outdir + nm + ".wav", all);
+    }
+    else if (cmd == "inv") {   // inv: each party member's bag (slot:item)
+      for (int s = 0; s < ebt::kMaxParty; s++) { int id = eng.game().partyMember(s); if (id < 1 || id > 4) continue;
+        auto ci = eng.game().character(id); printf("inv %s(%d):", ci.name.c_str(), id);
+        for (int k = 0; k < ebt::kInvSlots; k++) if (ci.items[k]) printf(" %d:%s", k, eng.game().itemName(ci.items[k]).c_str()); printf("\n"); }
+    }
+    else if (cmd == "untilwon") {   // untilwon frames: mash A until the bottom screen shows YOU WON!
+      int n; is >> n; int f = 0;
+      for (; f < n && !eng.ui().battleView().won; f++) {
+        for (int s = 8; s < 32; s++) {   // the enemies down to 1 HP, so the first hit wins
+          uint8_t* r = snes->ram; uint32_t b = 0x9FAC + s * 0x4E;
+          if (r[b + 0x0C] && r[b + 0x0E] && (r[b + 0x11] | r[b + 0x12 ] << 8) > 1) { r[b + 0x11] = 1; r[b + 0x12] = 0; r[b + 0x13] = 1; r[b + 0x14] = 0; }
+        }
+        eng.setButton(btn.at("A"), f % 16 < 3); frame();
+      }
+      eng.setButton(btn.at("A"), false);
+      printf("untilwon %s after %d frames (screen %d)\n", eng.ui().battleView().won ? "won" : "NOT won", f, (int)eng.ui().screen());
+    }
+    else if (cmd == "scr") printf("scr f%u screen %d won %d\n", (unsigned)snes->frames, (int)eng.ui().screen(), (int)eng.ui().battleView().won);
+    else if (cmd == "shiftwatch") {   // shiftwatch frames: mash A; report bright ink in the top 96 rows that slides 1-3 px sideways between frames
+      int n; is >> n; int W = eng.topW(); std::vector<std::vector<uint8_t>> prev; std::vector<uint32_t> prevPx;
+      int found = 0;
+      for (int f = 0; f < n; f++) {
+        eng.setButton(btn.at("A"), f % 6 == 0);
+        frame();
+        const uint32_t* p = eng.topPixels();
+        std::vector<std::vector<uint8_t>> cur(96, std::vector<uint8_t>(W));
+        for (int y = 0; y < 96; y++)
+          for (int x = 0; x < W; x++) { uint32_t c = p[y * W + x]; int l = ((c >> 16) & 255) + ((c >> 8) & 255) + (c & 255); cur[y][x] = l > 600; }
+        if (!prev.empty()) {
+          for (int d = -3; d <= 3; d++) {
+            if (!d) continue;
+            int lines = 0, inkN = 0;
+            for (int y = 0; y < 96; y++) {
+              int was = 0, kept = 0, keptShift = 0;
+              for (int x = 4; x < W - 4; x++) if (prev[y][x]) { was++; kept += cur[y][x]; keptShift += cur[y][x + d]; }
+              if (was >= 6 && kept * 10 < was * 5 && keptShift * 10 >= was * 9) { lines++; inkN += was; }
+            }
+            if (lines >= 3) { found++; printf("shiftwatch f%u: %d rows of ink moved %+d px (%d px of ink)\n", (unsigned)snes->frames, lines, d, inkN);
+              char nm[64]; snprintf(nm, sizeof nm, "sw_%u", (unsigned)snes->frames); shot(nm);
+              snprintf(nm, sizeof nm, "sw_%u_before", (unsigned)snes->frames); writePng(nm, prevPx.data(), W, eng.topH(), 1); }
+          }
+        }
+        prev.swap(cur);
+        prevPx.assign(p, p + (size_t)W * eng.topH());
+      }
+      eng.setButton(btn.at("A"), false);
+      printf("shiftwatch %d shifts\n", found);
+    }
+    else if (cmd == "widewatch") {   // widewatch frames: report any word of the wide box that moves while it stays up
+      int n; is >> n; std::map<std::pair<int, int>, std::pair<int, int>> was; int pages = -1, moves = 0, up = 0;
+      for (int f = 0; f < n; f++) {
+        frame();
+        const auto& g = eng.wideBox().geom();
+        eng.setButton(btn.at("A"), f % 6 == 0);
+        if (!eng.wideBox().active()) { was.clear(); continue; }
+        up++;
+        if (g.pages != pages) { was.clear(); pages = g.pages; }
+        std::map<std::pair<int, int>, std::pair<int, int>> now;
+        for (const auto& w : g.words) now[{w[0], w[1]}] = {w[2], w[3]};
+        for (const auto& kv : now) {
+          auto it = was.find(kv.first);
+          if (it != was.end() && it->second != kv.second) {
+            moves++;
+            printf("widewatch f%u: word at line %d col %d moved row %d x %d -> row %d x %d\n", (unsigned)snes->frames, kv.first.first, kv.first.second,
+                   it->second.first, it->second.second, kv.second.first, kv.second.second);
+          }
+        }
+        was = now;
+      }
+      eng.setButton(btn.at("A"), false);
+      printf("widewatch %d moves\n", moves);
+    }
+    else if (cmd == "launcherart") {   // launcherart: hero.gif, hero-bottom.gif, logo.gif and jingle.wav from the title sequence, timed
+      auto t0 = std::chrono::steady_clock::now(); std::atomic<int> pr{0};
+      bool ok = ebt::launcher_art::make(rom, outdir, &pr);
+      printf("launcherart %s in %.1f s (progress %d)\n", ok ? "ok" : "FAILED", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), pr.load());
+    }
     else if (cmd == "dumpvram") { std::string n; is >> n; std::ofstream(n, std::ios::binary).write((char*)snes->ppu->vram, 0x10000); }
     else fprintf(stderr, "unknown cmd %s\n", cmd.c_str());
   }

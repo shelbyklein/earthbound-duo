@@ -38,6 +38,7 @@ bool IndoorPlan::flood(const WorldMap& map, int sx, int sy, Room& out) const {
     for (int dy = -r; dy <= r && !found; dy++)
       for (int dx = -r; dx <= r && !found; dx++)
         if (map.at(sx + dx, sy + dy) >= 0) { sx += dx; sy += dy; found = true; }
+  spilled_ = false;
   if (!found) return false;
   std::deque<std::pair<int, int>> q{{sx, sy}};
   out = Room();
@@ -52,13 +53,13 @@ bool IndoorPlan::flood(const WorldMap& map, int sx, int sy, Room& out) const {
     auto [x, y] = q.front();
     q.pop_front();
     cells.push_back(pack(x, y));
-    if ((int)cells.size() > kMaxRoomCells) return false;
+    if ((int)cells.size() > kMaxRoomCells) { spilled_ = true; return false; }
     out.minX = std::min(out.minX, x); out.maxX = std::max(out.maxX, x);
     out.minY = std::min(out.minY, y); out.maxY = std::max(out.maxY, y);
     static const int d[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
     for (auto& v : d) {
       int nx = x + v[0], ny = y + v[1];
-      if (!inWin(nx, ny)) return false;   // spills over a huge area: outdoors
+      if (!inWin(nx, ny)) { spilled_ = true; return false; }   // spills over a huge area: outdoors
       uint8_t& m = mark[(size_t)(ny - oy) * W + (nx - ox)];
       if (m || map.at(nx, ny) < 0) continue;
       // EarthBound packs the rooms of different buildings edge to edge (the burger shop
@@ -89,6 +90,7 @@ bool IndoorPlan::build(const WorldMap& map, const GameData& g, int px, int py) {
   doorMarks_.clear();
   plan_.clear();
   indoor_ = false;
+  open_ = false;
   g_ = &g;
   Room first;
   int fx = px / WorldMap::kScale, fy = py / WorldMap::kScale;
@@ -101,7 +103,7 @@ bool IndoorPlan::build(const WorldMap& map, const GameData& g, int px, int py) {
           if ((std::abs(dx) == r || std::abs(dy) == r) && map.at(fx + dx, fy + dy) >= 0) { fx += dx; fy += dy; got = true; }
     if (!got) return false;
   }
-  if (!flood(map, fx, fy, first)) return false;
+  if (!flood(map, fx, fy, first)) { open_ = spilled_; return false; }
   if (first.cells.size() < 64) {   // a scrap (a ladder's rung in the void): the floor nearest it
     Room alt;
     bool got = false;

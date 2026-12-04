@@ -41,6 +41,7 @@ final class EmulatorSession {
     var bottomScreenKind: EBBottomScreenKind = .companion
     var isFieldIdle = false
     var isAutoRun = false
+    var isFastForward = false
     var walkTarget: CGPoint? = nil
 
     /// Saved input preference — defaults to Hybrid (touch-to-move + bottom-left D-pad + RPG actions).
@@ -197,6 +198,9 @@ final class EmulatorSession {
         topWidth = bridge.topWidth
         topHeight = bridge.topHeight
         bottomScreenKind = bridge.currentBottomScreen
+        if let fontData = bridge.copyROMFontData() {
+            EBPixelFont.shared.load(from: fontData)
+        }
         isRunning = true
         isPaused = false
         romError = nil
@@ -271,6 +275,12 @@ final class EmulatorSession {
         showBanner("Signing in to RetroAchievements…")
     }
 
+    func toggleFastForward() {
+        bridge.toggleFastForward()
+        isFastForward = bridge.isFastForward
+        noteInputActivity()
+    }
+
     func noteInputActivity() {
         lastInputTime = CACurrentMediaTime()
         if idleDimmed || idleSleepAllowed {
@@ -343,6 +353,10 @@ final class EmulatorSession {
         let run = bridge.isAutoRun
         if run != isAutoRun {
             isAutoRun = run
+        }
+        let ff = bridge.isFastForward
+        if ff != isFastForward {
+            isFastForward = ff
         }
         let nextTarget: CGPoint? = bridge.hasWalkTarget
             ? CGPoint(x: bridge.walkTargetNormX, y: bridge.walkTargetNormY)

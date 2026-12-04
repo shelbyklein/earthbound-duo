@@ -1,8 +1,10 @@
 // Bottom-screen companion UI (Party / Adventure / Stats tabs).
 #pragma once
 #include <array>
+#include <atomic>
 #include <initializer_list>
 #include <map>
+#include <new>
 #include <set>
 #include <string>
 #include <vector>
@@ -17,6 +19,14 @@
 #include "indoor.h"
 
 namespace ebt {
+
+// An atomic that the whole companion can still be copied with (BottomUI::restoreFrom).
+template <class T> struct SharedVal : std::atomic<T> {
+  SharedVal(T v = T()) : std::atomic<T>(v) {}
+  SharedVal(const SharedVal& o) : std::atomic<T>(o.load()) {}
+  SharedVal& operator=(const SharedVal& o) { this->store(o.load()); return *this; }
+  using std::atomic<T>::operator=;
+};
 
 enum { TabParty, TabGoods, TabMap, TabAdventure, TabStats, TabSettings, TabCount };
 
@@ -76,6 +86,14 @@ struct EquipRequest {
   int member = 0;      // character id
   int slot = -1;       // 0 weapon, 1 body, 2 arms, 3 other
   std::string item;    // item name, or "None" to take the slot off
+};
+
+// Use, Give or Drop from the Goods tab, run through the game's own Goods menu.
+struct GoodsRequest {
+  int member = 0;      // character id holding the item
+  int slot = -1;       // its place in that member's bag (0..13)
+  int action = -1;     // 0 Use, 1 Give, 2 Drop
+  int target = 0;      // Give: who gets it; Use: who it is used on (when the game asks); character ids
 };
 
 // Live battle state, read from RAM and the screen by the engine.
@@ -147,6 +165,13 @@ class BottomUI {
   void setInGame(bool v) { inGame_ = v; }
   void setScreen(Screen s) { if (s != screen_) { down_ = false; } screen_ = s; }
   Screen screen() const { return screen_; }
+  // No save loaded yet (title, its demo, file select): the moment the app may ask the player
+  // something without getting in the way of play.
+  bool beforePlay() const { return screen_ == Screen::Ambient && credits_; }
+  // Tests: the tap targets as last drawn, and putting the whole companion back as it was
+  struct HitInfo { int x, y, w, h, kind, arg; };
+  std::vector<HitInfo> hitList() const { std::vector<HitInfo> v; for (auto& h : hits_) v.push_back({h.x, h.y, h.w, h.h, h.kind, h.arg}); return v; }
+  void restoreFrom(const BottomUI& o) { if (this != &o) { this->~BottomUI(); new (this) BottomUI(o); } }
   void setAmbient(uint32_t colour, bool credits) { ambient_ = colour; credits_ = credits; }
   void setNameEntry(const NameEntryView& v) { entry_ = v; }
   void setKeyboardBackdrop(uint32_t a, uint32_t b) { kbBgA_ = a; kbBgB_ = b; }
@@ -176,6 +201,12 @@ class BottomUI {
   // Importing a save from another playthrough: a confirmed tap asks the app for its file
   // chooser; the engine reports how it went (Engine::importSave's code).
   bool takeImportRequest() { bool r = importReq_; importReq_ = false; return r; }
+  // Launcher art (Settings, Save file): the app makes it from the game in the background
+  // and says how it went. 0 not yet, 1 making (artProgress 0..100), 2 ready, 3 failed,
+  // 4 not made (the player said no, or has not answered).
+  void setArtState(int s) { artState_ = s; }
+  std::atomic<int>* artProgress() { return &artPct_; }
+  bool takeArtRequest() { return artReq_.exchange(false); }
   void setImportResult(int code) {
     importMsg_ = code == 0 ? "Save imported. Choose your file on the title screen."
                : code == 1 ? "That file is not an EarthBound (USA) save."
@@ -194,7 +225,10 @@ class BottomUI {
   void chooseMenu(int slot) { menuChoice_ = slot; }   // tests: as tapping that item does
   void requestEquip(const EquipRequest& r) { equipReq_ = r; }   // tests: as the Equip view does
   EquipRequest takeEquipRequest() { EquipRequest r = equipReq_; equipReq_ = EquipRequest(); return r; }
-  void setEquipBusy(bool b) { equipBusy_ = b; }
+  void setEquipBusy(bool b) { if (equipBusy_ && !b) goodsAsk_ = 0; equipBusy_ = b; }
+  void requestGoods(const GoodsRequest& r) { goodsReq_ = r; }
+  bool goodsPending() const { return goodsReq_.action >= 0; }   // tests: as the Use / Give / Drop buttons do
+  GoodsRequest takeGoodsRequest() { GoodsRequest r = goodsReq_; goodsReq_ = GoodsRequest(); return r; }
   const Settings& settings() const { return settings_; }
   void setSettings(const Settings& s) { settings_ = s; }
   bool takeSettingsChanged() { bool r = settingsChanged_; settingsChanged_ = false; return r; }
@@ -231,12 +265,13 @@ class BottomUI {
 
  private:
   struct Hit { int x, y, w, h, kind, arg; };
-  enum { HTab, HMember, HChapPrev, HChapNext, HChapAuto, HObjective, HStatsPage, HKey, HButton, HCheck, HHint, HToast, HSlot, HPin, HZoom, HRecenter, HShowOnMap, HStateSave, HStateLoad, HBattleCmd, HPad, HToggle, HSetPage, HEnemy, HMenuItem, HGoodsView, HEquipSlot, HEquipPick, HItemCell, HFoe, HImport, HCheat, HMapHintOk, HMapPopClose, HAdvPage, HPhoto, HPhotoClose, HJTool, HStoreItem, HTravel, HTravelPick, HRa };
+  enum { HTab, HMember, HChapPrev, HChapNext, HChapAuto, HObjective, HStatsPage, HKey, HButton, HCheck, HHint, HToast, HSlot, HPin, HZoom, HRecenter, HShowOnMap, HStateSave, HStateLoad, HBattleCmd, HPad, HToggle, HSetPage, HEnemy, HMenuItem, HGoodsView, HEquipSlot, HEquipPick, HItemCell, HFoe, HImport, HCheat, HMapHintOk, HMapPopClose, HAdvPage, HPhoto, HPhotoClose, HJTool, HStoreItem, HTravel, HTravelPick, HRa, HArt, HGoodsAct };
   void drawStateButtons(Canvas& c, int y, bool withSave);
   bool debugTools_ = false;
   int stateSlots_ = 0, stateReq_ = 0;
   bool resume_ = false, powerOffSaved_ = false;
   void drawMap(Canvas& c, uint64_t frame);
+  void drawFog(Canvas& c, int top, int bottom, double cmx, double cmy, double z, uint64_t frame);
   const WorldMap* wmap_ = nullptr;
   IndoorPlan indoor_;           // the building the player is in (Map tab)
   int sceneX_ = -100000, sceneY_ = -100000, mapKind_ = -1;   // where that reading was taken
@@ -251,6 +286,7 @@ class BottomUI {
   std::string mapSel_;           // mission whose flag was tapped
   bool mapPop_ = false;          // its card is up over the map
   uint32_t planChanges_ = 0, planBuilds_ = 0;
+  std::vector<uint8_t> mapFog_;               // per pixel of mapCache_: 1 = not explored yet (fog drifts there)
   std::vector<uint32_t> mapCache_;            // the map area as last drawn, and what it showed
   std::array<double, 10> mapCacheKey_{};   // the map's change count when the floor plan was last built
   bool mapStay_ = false;   // this fade is a door to another room of the same building: the map stays lit
@@ -268,6 +304,7 @@ class BottomUI {
   std::vector<Toast> toasts_;
   int toastHold_ = 0;                  // frames before the next pop-up, after one was tapped
   std::set<std::string> visitFresh_;   // NEW tags kept while the player stays on Adventure
+  std::map<std::string, bool> tickedHere_;   // (un)ticked by hand this visit: in Finished or not, they stay put
   void drawToast(Canvas& c, uint64_t frame);
   bool anyUnseen() const;
   int heroSprite(int id) const;
@@ -292,6 +329,9 @@ class BottomUI {
   int haptic_ = 0;
   bool tapSound_ = false;
   bool importReq_ = false;
+  SharedVal<int> artState_{0}, artPct_{0};
+  SharedVal<bool> artReq_{false};
+  void drawLauncherArt(Canvas& c, int y);
   uint64_t now_ = 0, importArmUntil_ = 0, importMsgUntil_ = 0;   // frames
   std::string importMsg_;
   void drawImport(Canvas& c, int x, int y, int w, uint32_t textCol);
@@ -329,6 +369,9 @@ class BottomUI {
   bool equipBusy_ = false;
   int pendingMember_ = 0, pendingSlot_ = -1, pendingItem_ = 0;   // shown while the game applies it
   EquipRequest equipReq_;
+  GoodsRequest goodsReq_;
+  int goodsAsk_ = 0;          // Goods: 1 choosing who to use it on, 2 who to give it to, 3 drop asked once (tap again)
+  int goodsAskSlot_ = -1;     // the bag slot that question is about
   void drawEquip(Canvas& c, uint64_t frame, const CharInfo& ci, int memberId, int y0);
   void drawMenuScreen(Canvas& c, uint64_t frame);
   bool popupMenu() const;                         // a short choice (Yes/No...): a pop-up over the tabs
@@ -352,6 +395,7 @@ class BottomUI {
   void drawCheats(Canvas& c, int top);
   void drawAchievements(Canvas& c, int top);
   void drawToolbox(Canvas& c, const std::vector<int>& items, int top);
+  void goodsAct(int a);
   Screen screen_ = Screen::Ambient;
   uint32_t ambient_ = 0;
   uint32_t kbBgA_ = 0x6870d8, kbBgB_ = 0x78d090;   // checker sampled from the top screen

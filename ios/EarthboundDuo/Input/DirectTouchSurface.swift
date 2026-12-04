@@ -164,43 +164,49 @@ struct DirectTouchSurface: UIViewRepresentable {
                 ctx.fillEllipse(in: CGRect(x: p.x - innerR, y: p.y - innerR, width: innerR * 2, height: innerR * 2))
             }
 
-            // Ghosted translucent floating joystick while holding/dragging anywhere in holdJoystickMode
+            // Ghosted pixelated EarthBound floating joystick while holding/dragging anywhere in holdJoystickMode
             if isJoystickActive {
-                let gold = UIColor(red: 0.96, green: 0.77, blue: 0.26, alpha: 1.0)
                 let accent = isAutoRun && isFieldIdle
-                let cx = stickOrigin.x
-                let cy = stickOrigin.y
-                let r = stickWellRadius
-                let wellRect = CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2)
+                let pixelSize: CGFloat = 2.0
+                let halfSpanPx = 30
+                let dim = halfSpanPx * 2 + 1
+                var c = EBPixelCanvas(width: dim, height: dim)
+                let cx = halfSpanPx
+                let cy = halfSpanPx
+                let r = Int((stickWellRadius / pixelSize).rounded())
 
-                ctx.setFillColor(UIColor.black.withAlphaComponent(0.26).cgColor)
-                ctx.fillEllipse(in: wellRect)
-                let rimColor = accent ? gold.withAlphaComponent(0.75) : UIColor.white.withAlphaComponent(0.38)
-                ctx.setStrokeColor(rimColor.cgColor)
-                ctx.setLineWidth(accent ? 1.8 : 1.3)
-                ctx.strokeEllipse(in: wellRect.insetBy(dx: 0.8, dy: 0.8))
+                // Translucent stepped pixel well & rim
+                c.fillCircle(cx: cx, cy: cy, r: r, color: EBTheme.hexBg, alpha: 115)
+                let rimCol = accent ? EBTheme.hexAccent : EBTheme.hexBorder
+                c.strokeCircle(cx: cx, cy: cy, r: r, thickness: 1, color: rimCol, alpha: accent ? 225 : 175)
 
-                // Subtle cardinal ticks
-                let tickOuter = r - 4
-                let tickInner = r - 9
-                ctx.setStrokeColor(UIColor.white.withAlphaComponent(0.24).cgColor)
-                ctx.setLineWidth(1.2)
-                for angle in [0.0, .pi * 0.5, .pi, .pi * 1.5] as [CGFloat] {
-                    ctx.move(to: CGPoint(x: cx + cos(angle) * tickInner, y: cy + sin(angle) * tickInner))
-                    ctx.addLine(to: CGPoint(x: cx + cos(angle) * tickOuter, y: cy + sin(angle) * tickOuter))
+                // Crisp 1-px cardinal ticks
+                let tickOuter = max(2, r - 2)
+                let tickInner = max(1, r - 5)
+                c.drawLine(x0: cx, y0: cy - tickOuter, x1: cx, y1: cy - tickInner, thickness: 1, color: EBTheme.hexBorder, alpha: 120)
+                c.drawLine(x0: cx, y0: cy + tickInner, x1: cx, y1: cy + tickOuter, thickness: 1, color: EBTheme.hexBorder, alpha: 120)
+                c.drawLine(x0: cx - tickOuter, y0: cy, x1: cx - tickInner, y1: cy, thickness: 1, color: EBTheme.hexBorder, alpha: 120)
+                c.drawLine(x0: cx + tickInner, y0: cy, x1: cx + tickOuter, y1: cy, thickness: 1, color: EBTheme.hexBorder, alpha: 120)
+
+                // Translucent stepped pixel thumb cap
+                let travelPx = stickMaxTravel / pixelSize
+                let kx = cx + Int((stickOffset.x * travelPx).rounded())
+                let ky = cy + Int((stickOffset.y * travelPx).rounded())
+                let kr = 10
+                c.fillCircle(cx: kx, cy: ky, r: kr, color: accent ? EBTheme.hexPanelHi : EBTheme.hexPanel, alpha: 185)
+                c.strokeCircle(cx: kx, cy: ky, r: kr, thickness: 1, color: rimCol, alpha: 235)
+
+                if let cg = c.makeCGImage() {
+                    let span = CGFloat(dim) * pixelSize
+                    let drawRect = CGRect(
+                        x: stickOrigin.x - span * 0.5,
+                        y: stickOrigin.y - span * 0.5,
+                        width: span,
+                        height: span
+                    )
+                    ctx.interpolationQuality = .none
+                    UIImage(cgImage: cg).draw(in: drawRect)
                 }
-                ctx.strokePath()
-
-                // Translucent thumb cap
-                let kx = cx + stickOffset.x * stickMaxTravel
-                let ky = cy + stickOffset.y * stickMaxTravel
-                let kr: CGFloat = 20
-                let knobRect = CGRect(x: kx - kr, y: ky - kr, width: kr * 2, height: kr * 2)
-                ctx.setFillColor((accent ? gold : UIColor.white).withAlphaComponent(0.24).cgColor)
-                ctx.fillEllipse(in: knobRect)
-                ctx.setStrokeColor((accent ? gold : UIColor.white).withAlphaComponent(0.72).cgColor)
-                ctx.setLineWidth(1.6)
-                ctx.strokeEllipse(in: knobRect.insetBy(dx: 0.8, dy: 0.8))
             }
 
             // Subtle target dot under finger while leading Ness (non-joystick follow mode)

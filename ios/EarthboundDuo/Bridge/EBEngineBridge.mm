@@ -157,6 +157,7 @@ void screenShift(int which, int &dx, int &dy) {
     std::atomic<int> _screenKind;
     std::atomic<bool> _fieldIdle;
     std::atomic<bool> _autoRun;
+    std::atomic<bool> _fastForward;
     std::atomic<bool> _hasWalkTarget;
     std::atomic<float> _walkTargetNormX;
     std::atomic<float> _walkTargetNormY;
@@ -196,6 +197,7 @@ void screenShift(int which, int &dx, int &dy) {
         _screenKind.store(0);
         _fieldIdle.store(false);
         _autoRun.store(false);
+        _fastForward.store(false);
         _hasWalkTarget.store(false);
         _walkTargetNormX.store(0.5f);
         _walkTargetNormY.store(0.5f);
@@ -259,6 +261,10 @@ void screenShift(int which, int &dx, int &dy) {
     return _autoRun.load(std::memory_order_relaxed);
 }
 
+- (BOOL)isFastForward {
+    return _fastForward.load(std::memory_order_relaxed);
+}
+
 - (BOOL)hasWalkTarget {
     return _hasWalkTarget.load(std::memory_order_relaxed);
 }
@@ -314,6 +320,7 @@ void screenShift(int which, int &dx, int &dy) {
             _screenKind.store(static_cast<int>(_engine->ui().screen()), std::memory_order_relaxed);
             _fieldIdle.store(_engine->fieldIdleNow(), std::memory_order_relaxed);
             _autoRun.store(_engine->autoRun(), std::memory_order_relaxed);
+            _engine->setFastForwardToggle(_fastForward.load(std::memory_order_relaxed));
         } else {
             _engine.reset();
         }
@@ -397,6 +404,25 @@ void screenShift(int which, int &dx, int &dy) {
     if (!_engine) return;
     for (int i = 0; i < 12; i++) {
         _engine->setButton(i, false);
+    }
+}
+
+- (void)toggleFastForward {
+    std::lock_guard<std::mutex> g(_engineLock);
+    if (_engine) {
+        bool on = _engine->toggleFastForward();
+        _fastForward.store(on, std::memory_order_relaxed);
+    } else {
+        bool next = !_fastForward.load(std::memory_order_relaxed);
+        _fastForward.store(next, std::memory_order_relaxed);
+    }
+}
+
+- (void)setFastForwardToggle:(BOOL)enabled {
+    _fastForward.store(enabled, std::memory_order_relaxed);
+    std::lock_guard<std::mutex> g(_engineLock);
+    if (_engine) {
+        _engine->setFastForwardToggle(enabled);
     }
 }
 
@@ -589,8 +615,8 @@ void screenShift(int which, int &dx, int &dy) {
 }
 
 - (void)setBottomSizeWidth:(NSInteger)width height:(NSInteger)height {
-    int w = std::clamp(static_cast<int>(width), 360, 860);
-    int h = std::clamp(static_cast<int>(height), 320, 620);
+    int w = std::clamp(static_cast<int>(width), 340, 860);
+    int h = std::clamp(static_cast<int>(height), 268, 620);
     _bottomW.store(w, std::memory_order_relaxed);
     _bottomH.store(h, std::memory_order_relaxed);
     std::lock_guard<std::mutex> g(_engineLock);
@@ -624,6 +650,17 @@ void screenShift(int which, int &dx, int &dy) {
     if (_engine) {
         _engine->ui().setDebugTools(enabled);
     }
+}
+
+- (nullable NSData *)copyROMFontData {
+    std::lock_guard<std::mutex> g(_engineLock);
+    if (!_engine) return nil;
+    const ebt::Font &f = _engine->game().font();
+    if (!f.loaded) return nil;
+    NSMutableData *out = [NSMutableData dataWithCapacity:96 + 96 * 32];
+    [out appendBytes:f.width length:96];
+    [out appendBytes:f.glyph length:96 * 32];
+    return out;
 }
 
 - (NSInteger)pullAudioFrames:(NSInteger)frameCount
@@ -880,6 +917,7 @@ void screenShift(int which, int &dx, int &dy) {
             _screenKind.store(static_cast<int>(_engine->ui().screen()), std::memory_order_relaxed);
             _fieldIdle.store(_engine->fieldIdleNow(), std::memory_order_relaxed);
             _autoRun.store(_engine->autoRun(), std::memory_order_relaxed);
+            _fastForward.store(_engine->fastForwardToggled(), std::memory_order_relaxed);
 
             int tox = 0, toy = 0;
             screenShift(0, tox, toy);

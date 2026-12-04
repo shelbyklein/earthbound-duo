@@ -128,7 +128,7 @@ bool Engine::loadRom(const uint8_t* data, size_t size, const std::string& saveDi
     lastSram_.clear();
   }
   tracker_ = Tracker();
-  tracker_.load(trkPath_);
+  if (!tracker_.load(trkPath_)) tracker_.catchUp = true;   // a save with no companion records yet
   map_.load(mapPath_);
   album_.load(albumPath_);
   ui_.setAlbum(&album_);
@@ -163,6 +163,12 @@ void Engine::setWidescreen(int extra) {
 }
 
 // On the open field with only the world on screen: no menu, no window, no text.
+std::string Engine::goodsDebug() const {
+  return "idle " + std::to_string(fieldIdle()) + " pend " + std::to_string(ui_.goodsPending()) + " step " +
+         (equipStep_ < equipSteps_.size() ? equipSteps_[equipStep_] : std::string("-")) + " after " + std::to_string(goodsAfter_) +
+         " menu " + std::to_string(menuNow_.active) + " pick " + std::to_string(snes_ ? snes_->ram[0x1E9B] : 0);
+}
+
 bool Engine::fieldIdle(bool fading, bool staleText) const {
   if (!snes_ || !fieldVisible(fading) || patches_.menuActive() || !patches_.inGame() || startFlow_) return false;
   const Ppu* ppu = snes_->ppu;
@@ -428,15 +434,50 @@ void Engine::driveEquip() {
     equipSteps_.push_back(r.item);
     equipStep_ = 0; equipTimer_ = 0; equipWait_ = 0; equipIdle_ = 0; equipCloses_ = 0; equipOpened_ = false; equipPickedIn_ = -1;
   }
-  ui_.setEquipBusy(!equipSteps_.empty());
+  // Use / Give / Drop from the Goods tab: menu, Goods, who has it, the item, the action,
+  // then whoever the game asks for. The game then says what happened; that is left to the
+  // player to read, and whatever menus it goes back to are closed afterwards.
+  // (taken once the field is quiet: a message still being read finishes first)
+  // (and dropped if the field never frees up, so "Working..." does not stay for good)
+  GoodsRequest gr;
+  if (!ui_.goodsPending()) goodsQueued_ = 0;
+  else if (equipSteps_.empty() && goodsAfter_ == 0 && fieldIdle()) gr = ui_.takeGoodsRequest();
+  else if (++goodsQueued_ > 600) ui_.takeGoodsRequest();
+  if (gr.member && gr.slot >= 0 && gr.slot < kInvSlots && gr.action >= 0 && gr.action <= 2 && equipSteps_.empty()) {
+    CharInfo ci = game_.character(gr.member);
+    if (ci.items[gr.slot]) {
+      static const char* acts[3] = {"Use", "Give", "Drop"};
+      int idx = 0;
+      for (int k = 0; k < gr.slot; k++) idx += ci.items[k] != 0;
+      equipWho_ = -1; goodsPick_ = -1;
+      for (int s = 0; s < kMaxParty; s++) {
+        if (game_.partyMember(s) == gr.member) equipWho_ = s;
+        if (game_.partyMember(s) == (gr.target ? gr.target : gr.member)) goodsPick_ = s;
+      }
+      equipSteps_ = {"Goods"};
+      if (game_.partyCount() > 1 && equipWho_ >= 0) equipSteps_.push_back("\x01who");
+      equipSteps_.push_back("\x02item");
+      equipSteps_.push_back(acts[gr.action]);
+      if (gr.action == 1) equipSteps_.push_back("\x03pick");
+      if (gr.action == 0) equipSteps_.push_back("\x04maybe");
+      goodsIndex_ = idx; goodsAfter_ = 0; goodsPickWait_ = 0;
+      equipStep_ = 0; equipTimer_ = 0; equipWait_ = 0; equipIdle_ = 0; equipCloses_ = 0; equipOpened_ = false; equipPickedIn_ = -1;
+      equipNoClose_ = true;
+    }
+  }
+  if (goodsAfter_ > 0 && equipSteps_.empty()) {
+    if (++goodsAfter_ > 3600 || (goodsAfter_ > 10 && fieldIdle())) goodsAfter_ = 0;   // all closed (or left alone)
+    else if (goodsAfter_ > 10 && keyQ_.empty() && menuGoal_ < 0 && menuNow_.active) keyQ_.push_back({-1, kB});
+  }
+  ui_.setEquipBusy(!equipSteps_.empty() || ui_.goodsPending());
   if (equipSteps_.empty()) return;
-  auto stop = [&] { equipSteps_.clear(); ui_.setEquipBusy(false); equipNoClose_ = false; };
+  auto stop = [&] { equipSteps_.clear(); ui_.setEquipBusy(false); equipNoClose_ = false; goodsIndex_ = -1; };
   if (++equipTimer_ > 900) { stop(); return; }   // something else got in the way: leave it to the player
   if (!keyQ_.empty() || menuGoal_ >= 0) return;
   if (equipWait_ > 0) { equipWait_--; return; }
   const MenuView& m = menuNow_;
   if (equipStep_ >= equipSteps_.size() && equipNoClose_) {   // the game closes its menus itself (Teleport runs)
-    if (++equipIdle_ > 20) stop();
+    if (++equipIdle_ > 20) { bool goods = goodsIndex_ >= 0; stop(); if (goods) goodsAfter_ = 1; }
     return;
   }
   if (equipStep_ >= equipSteps_.size()) {   // done: back out of the menus
@@ -450,6 +491,46 @@ void Engine::driveEquip() {
   // left/right ($89CA = the member shown, by party order) and A picks one.
   if (equipSteps_[equipStep_] == "\x01who") {
     if (snes_->ram[0x89CA] == equipWho_) { if (!m.active) keyQ_.push_back({-1, kA}); equipStep_++; }
+    else keyQ_.push_back({-1, kRight});
+    equipWait_ = 6;
+    return;
+  }
+  // Goods: the item, by its place in the list (two of the same are told apart).
+  if (equipSteps_[equipStep_] == "\x02item") {
+    if (m.active && m.goods && goodsIndex_ >= 0 && goodsIndex_ < (int)m.items.size()) {
+      menuGoal_ = m.items[goodsIndex_].slot; menuSteps_ = 0; menuBad_ = 0; menuLastSlot_ = -1;
+      equipPickedIn_ = m.items[0].slot; equipIdle_ = 0;
+      equipStep_++; equipWait_ = 4;
+    }
+    return;
+  }
+  // "Whom?" (Give) and "Who?" (Use, when the game asks): a member's window, flipped with
+  // left / right ($1E9B = the one shown, by party order) and picked with A. After Use the
+  // game may instead just say what happened (text starts printing): nothing to pick then.
+  const std::string& sp = equipSteps_[equipStep_];
+  if (sp == "\x03pick" || sp == "\x04maybe") {
+    bool actMenu = false;
+    for (auto& it : m.items) actMenu = actMenu || it.label == "Use" || it.label == "Give";
+    if (m.active && actMenu) {   // still in the Use / Give menu: the choice was missed, make it again
+      if (++equipIdle_ > 30) { equipStep_--; equipIdle_ = 0; goodsPickWait_ = 0; }
+      return;
+    }
+    equipIdle_ = 0;
+    goodsPickWait_++;
+    // a "Who?" list of names (medicine; Give with some parties): pick by name
+    if (m.active) {
+      std::string want = goodsPick_ >= 0 ? game_.character(game_.partyMember(goodsPick_)).name : std::string();
+      for (auto& it : m.items)
+        if (it.label == want) { menuGoal_ = it.slot; menuSteps_ = 0; menuBad_ = 0; menuLastSlot_ = -1; break; }
+      if (menuGoal_ < 0) keyQ_.push_back({-1, kA});   // not found: the one shown first
+      equipStep_++; equipWait_ = 4;
+      return;
+    }
+    if (sp == "\x04maybe") {   // anything else that is used just happens: a message, no question
+      if (goodsPickWait_ > 45 || fieldIdle()) equipStep_++;
+      return;
+    }
+    if (goodsPick_ < 0 || snes_->ram[0x1E9B] == goodsPick_ || goodsPickWait_ > 120) { keyQ_.push_back({-1, kA}); equipStep_++; }
     else keyQ_.push_back({-1, kRight});
     equipWait_ = 6;
     return;
@@ -1359,7 +1440,7 @@ void Engine::startTravel(int dest) {
   equipWho_ = ness;
   int users = 0;
   for (int s = 0; s < kMaxParty; s++) { int id = game_.partyMember(s); users += id == 1 || id == 2 || id == 4; }
-  if (users > 1) equipSteps_.push_back("who");
+  if (users > 1) equipSteps_.push_back("\x01who");
   // Cheat "Easy teleport": Teleport alpha needs a long, clear run and crashes into whatever is
   // in the way. With it on, Ness uses beta's spin instead, which needs only a little room: its "known" bit is set
   // just while the game's PSI menu is driven, and cleared again once the choice is made.
@@ -1374,6 +1455,17 @@ void Engine::startTravel(int dest) {
   equipSteps_.push_back(ds[dest].name);
   equipNoClose_ = true;
   equipStep_ = 0; equipTimer_ = 0; equipWait_ = 0; equipIdle_ = 0; equipCloses_ = 0; equipOpened_ = false; equipPickedIn_ = -1;
+}
+
+std::string Engine::mapDebug() const {
+  const Ppu* p = snes_->ppu;
+  char b[200];
+  int h = p->bgLayer[0].hScroll & 0x3ff, v = p->bgLayer[0].vScroll & 0x3ff;
+  int px = game_.posX() - 128, py = game_.posY() - 112;
+  int camX = h + 1024 * (int)std::lround((px - h) / 1024.0), camY = v + 1024 * (int)std::lround((py - v) / 1024.0);
+  snprintf(b, sizeof b, "drv %d fade %d blank %d br %d mode %d wide %d%d l0 %d cam %d,%d kb %d cap %d blk %d play %d", (int)driven_, fadeMix_, (int)p->forcedBlank, p->brightness, p->mode,
+           (int)p->bgLayer[0].tilemapWider, (int)p->bgLayer[1].tilemapWider, (int)p->layer[0].mainScreenEnabled, camX - px, camY - py, (int)patches_.keyboardActive(), capN_, capBlack_, (int)(patches_.inGame() && game_.partyMember(0) && !startFlow_));
+  return b;
 }
 
 void Engine::captureMap() {
@@ -1430,6 +1522,7 @@ void Engine::captureMap() {
   size_t black = 0;
   for (uint32_t p : mapBuf_) black += (p & 0xffffff) == 0;
   bool indoorScene = black * 100 >= mapBuf_.size() * 12;
+  capN_++; capBlack_ = mapBuf_.empty() ? -1 : (int)(black * 100 / mapBuf_.size());
   ui_.setIndoorScene(indoorScene, game_.posX(), game_.posY());
   map_.markKind((camX + xs) / k, (camY + ys) / k, cols, rows, indoorScene);
 }
@@ -1840,6 +1933,7 @@ int Engine::importSave(const uint8_t* d, size_t n) {
   std::remove(trkPath_.c_str());
   std::remove(mapPath_.c_str());
   tracker_ = Tracker();
+  tracker_.catchUp = true;   // the save's own progress, caught up as it loads
   map_ = WorldMap();
   album_.clear(); std::remove(albumPath_.c_str());
   map_.setFlagReader([this](int f) { return game_.eventFlag(f); });

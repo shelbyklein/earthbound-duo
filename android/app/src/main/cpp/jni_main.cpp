@@ -21,6 +21,7 @@
 #include <vector>
 #include "engine.h"
 #include "gl_present.h"
+#include "launcher_art.h"
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "ebthor", __VA_ARGS__)
 
@@ -294,6 +295,9 @@ uint64_t gVsCount = 0;
 // scrolling) on a 60 or 120 Hz panel. Audio follows the video clock instead of
 // the other way round: each frame produces slightly more or fewer samples to keep
 // the device buffer near its target (under 1%, inaudible).
+// Launcher art: asked for from Settings, made on a background thread (makeLauncherArt).
+std::atomic<bool> gArtReq{false}, gArtCancel{false};
+
 void raisePriority() {   // display-level priority so scheduling hiccups do not cost frames
   if (setpriority(PRIO_PROCESS, gettid(), -8) != 0) setpriority(PRIO_PROCESS, gettid(), -4);
 }
@@ -400,6 +404,7 @@ void loop() {
         while (h > c && !gHaptic.compare_exchange_weak(c, h)) {}
       }
       if (gEngine->ui().takeImportRequest()) gImportReq = true;
+      if (gEngine->ui().takeArtRequest()) gArtReq = true;
       if (gEngine->achievements().loginWanted()) gRaLoginReq = true;
       { std::string j = gEngine->takeJudderNote(); if (!j.empty()) LOGI("%s", j.c_str()); }
       frameMs = frameMs * 0.8 + ms(f0) * 0.2;
@@ -545,6 +550,31 @@ JNIEXPORT void JNICALL Java_com_ebthor_app_Native_setBottomDim(JNIEnv*, jclass, 
 
 JNIEXPORT jint JNICALL Java_com_ebthor_app_Native_takeHaptic(JNIEnv*, jclass) { return gHaptic.exchange(0); }
 JNIEXPORT jboolean JNICALL Java_com_ebthor_app_Native_takeImportRequest(JNIEnv*, jclass) { return gImportReq.exchange(false); }
+JNIEXPORT jboolean JNICALL Java_com_ebthor_app_Native_takeArtRequest(JNIEnv*, jclass) { return gArtReq.exchange(false); }
+JNIEXPORT void JNICALL Java_com_ebthor_app_Native_setArtState(JNIEnv*, jclass, jint s) { if (gEngine) gEngine->ui().setArtState(s); }
+JNIEXPORT void JNICALL Java_com_ebthor_app_Native_cancelLauncherArt(JNIEnv*, jclass) { gArtCancel = true; }
+
+// Makes hero.gif and logo.gif in dir from the game (a second, silent emulator playing the
+// title from power-on). Runs on the caller's thread, kept to the efficiency cores at the
+// lowest priority so the game never waits for it; about a minute on the Thor.
+JNIEXPORT jboolean JNICALL Java_com_ebthor_app_Native_makeLauncherArt(JNIEnv* env, jclass, jstring jrom, jstring jdir) {
+  if (!gEngine) return false;
+  pinToCores(0, 2);
+  setpriority(PRIO_PROCESS, gettid(), 19);
+  const char* rom = env->GetStringUTFChars(jrom, nullptr);
+  const char* dir = env->GetStringUTFChars(jdir, nullptr);
+  std::ifstream f(rom, std::ios::binary);
+  std::vector<uint8_t> data((std::istreambuf_iterator<char>(f)), {});
+  std::string out = dir;
+  env->ReleaseStringUTFChars(jrom, rom);
+  env->ReleaseStringUTFChars(jdir, dir);
+  gArtCancel = false;
+  gEngine->ui().artProgress()->store(0);
+  gEngine->ui().setArtState(1);
+  bool ok = ebt::launcher_art::make(data, out, gEngine->ui().artProgress(), &gArtCancel);
+  LOGI("launcher art: %s", ok ? "made" : "failed");
+  return ok;
+}
 
 // The chosen save file's bytes (null: it could not be read). Returns Engine::importSave's code.
 JNIEXPORT jint JNICALL Java_com_ebthor_app_Native_importSave(JNIEnv* env, jclass, jbyteArray data) {
@@ -619,6 +649,8 @@ JNIEXPORT void JNICALL Java_com_ebthor_app_Native_raLogin(JNIEnv* env, jclass, j
   }
   std::fill(pass.begin(), pass.end(), '\0');
 }
+
+JNIEXPORT jboolean JNICALL Java_com_ebthor_app_Native_beforePlay(JNIEnv*, jclass) { return gEngine && gEngine->ui().beforePlay(); }
 
 JNIEXPORT jint JNICALL Java_com_ebthor_app_Native_stillSeconds(JNIEnv*, jclass) {
   int64_t t = gLastMotionMs.load();

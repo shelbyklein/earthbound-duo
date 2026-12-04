@@ -35,6 +35,7 @@ class Canvas {
   int w() const { return w_; }
   int h() const { return h_; }
   const uint32_t* data() const { return px_.data(); }
+  uint32_t* pixels() { return px_.data(); }   // (no clip or audit: for whole-area effects)
   void setFont(const Font* f) { font_ = f; }
   void setClip(int x0, int y0, int x1, int y1) {   // always kept inside the canvas
     cx0_ = x0 < 0 ? 0 : x0; cy0_ = y0 < 0 ? 0 : y0;

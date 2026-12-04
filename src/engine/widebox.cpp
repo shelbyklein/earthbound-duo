@@ -67,6 +67,8 @@ bool WideBox::prepare(Ppu* p, bool allowed, const Shape& s) {
     }
   }
   if (!ok) {
+    erasing_ = false;
+    older_.clear();
     if (++gone_ > 2) { session_ = false; cols_ = 0; hist_.clear(); }
     return false;
   }
@@ -98,23 +100,63 @@ bool WideBox::prepare(Ppu* p, bool allowed, const Shape& s) {
       }
     if (first >= 5) wrapped = true;   // an indented line: the game broke a message to fit
     if (first >= 0 && first < 5) bullet = true;   // a message starts here (menus are indented)
+    g.start = first >= 0 && first < 5;
+    g.lead = first;
+    // The game erases a message tile by tile before it moves on (the bullet first): a line
+    // that lost its first tiles is still the same line. It keeps starting its message (so
+    // it does not join the one above) and where its ink began (so the rest stays put).
+    if (first > 0)
+      for (const Glyphs& o : old) {
+        if (o.lead < 0 || o.lead >= first || o.w != g.w) continue;
+        bool same = true;
+        for (int y = 0; y < 16 && same; y++)
+          for (int x = (first / 8 + 1) * 8; x < g.w && same; x++) same = o.px[y * g.w + x] == g.px[y * g.w + x];
+        if (same) { g.start = g.start || o.start; g.lead = o.lead; break; }
+      }
   }
+  // Only ink taken away since last frame: the game is wiping its window (tile by tile, before
+  // the next message). The wide box then keeps its layout, so what is left stays put.
+  // (it stays so through the frames between two bites, until new ink shows)
+  bool noNew = old.size() == lines_.size(), gone = false;
+  for (size_t k = 0; k < lines_.size() && noNew; k++) {
+    const Glyphs& g = lines_[k];
+    const Glyphs& o = old[k];
+    if (o.w != g.w || o.banner != g.banner) { noNew = false; break; }
+    for (size_t i = 0; i < g.px.size() && noNew; i++) {
+      if (g.px[i] && g.px[i] != o.px[i]) noNew = false;
+      else if (!g.px[i] && o.px[i]) gone = true;
+    }
+  }
+  erasing_ = noNew && (gone || erasing_);
   if (wrapped || bullet || s.always) session_ = true;   // dialogue: compact from its first letter
   if (!session_) { hist_.clear(); return false; }
   // The game scrolled a message up before it ended (its window was full): the line that went
   // off the top is kept, so the wide box (which has room for it) still shows the message from
   // its start instead of losing its first words and shrinking. A new message drops it.
-  if (!s.always && old.size() == lines_.size() && lines_.size() >= 2) {
+  // In battle too: "You encounter the ... and its cohorts" stays on one line as it scrolls.
+  // (The game takes a few frames to scroll, the top line half overwritten in between: the
+  // line kept is the one from before it started, the oldest recent frame it scrolled from.)
+  if (old.size() == lines_.size() && lines_.size() >= 2) {
     auto ink = [](const Glyphs& g) { return std::any_of(g.px.begin(), g.px.end(), [](uint32_t v) { return v != 0; }); };
-    bool full = true, shifted = true;
+    auto shiftedFrom = [&](const std::vector<Glyphs>& o) {
+      if (o.size() != lines_.size()) return false;
+      for (size_t k = 0; k + 1 < lines_.size(); k++) if (o[k + 1].px != lines_[k].px) return false;
+      return true;
+    };
+    bool full = true;
     for (const Glyphs& g : old) full = full && ink(g);
-    for (size_t k = 0; k + 1 < lines_.size() && shifted; k++) shifted = old[k + 1].px == lines_[k].px;
-    if (full && shifted && old[0].px != lines_[0].px) {
-      hist_.push_back(std::move(old[0]));
+    if (full && shiftedFrom(old) && old[0].px != lines_[0].px) {
+      const Glyphs* top = &old[0];
+      for (const auto& o : older_)   // newest first
+        if (shiftedFrom(o) && ink(o[0])) top = &o[0];
+        else break;
+      hist_.push_back(*top);
       if (hist_.size() > 4) hist_.erase(hist_.begin());
     }
   }
-  if (bullet || s.always) hist_.clear();
+  older_.insert(older_.begin(), std::move(old));
+  if (older_.size() > 4) older_.pop_back();
+  if (bullet) hist_.clear();
   // Scroll registers are 10-bit: the game shakes the screen with small offsets either way,
   // and -1 reads as 1023 (the box would land far off screen and blink).
   auto sgn = [](int v) { v &= 0x3ff; return v >= 512 ? v - 1024 : v; };
@@ -181,8 +223,8 @@ void WideBox::draw(uint32_t* top, uint8_t* fixed, int topW, int extra) const {
         else if (++clear >= 3) break;
       }
       if (firstWord) {
-        bool starts = s < 5 || g.banner;   // the bullet at the line's start: a new message (a banner stands alone)
-        if (!starts) contIndent = std::min(contIndent, s);
+        bool starts = g.start || g.banner;   // the bullet at the line's start: a new message (a banner stands alone)
+        if (!starts && !g.banner) contIndent = std::min(contIndent, s);   // (a choice line has its own spacing)
         words.push_back({k, s, e, 0, starts});
         firstWord = false;
       } else {
@@ -193,7 +235,7 @@ void WideBox::draw(uint32_t* top, uint8_t* fixed, int topW, int extra) const {
       x = e + 1;
     }
   }
-  if (contIndent == 1000) contIndent = 8;
+  const int seenIndent = contIndent;
   // Earlier text above a new message goes, so the new one is on the top line from its first
   // letter and never moves: in field dialogue everything before the newest message (the game
   // waited for a button before it, so it was read), in battle the tail of one the game has
@@ -209,12 +251,19 @@ void WideBox::draw(uint32_t* top, uint8_t* fixed, int topW, int extra) const {
   // grows to the right as far as the screen allows and the text wraps there; it never moves.
   // A new message at the top with fewer words than before (the window was cleared or moved
   // on) starts it afresh.
+  if (erasing_ && !placed_.empty() && placedHist_ == hist_.size() && cols_ > 0 && !words.empty()) {
+    boxL = left_; cols = cols_; rows = rows_;
+  } else {
   if (words.empty() || (words.front().starts && (int)words.size() < words_)) cols_ = 0;   // cleared, or a new page: start small
   // Text gone from the window (the game scrolled it up between messages): the box gets only
   // as tall as what is left. It still never moves or narrows, and never shrinks while typing.
   else if ((int)words.size() < words_) rows_ = 0;
   words_ = (int)words.size();
-  if (cols_ == 0) { left_ = -1; rows_ = 0; geom_.pages++; }
+  if (cols_ == 0) { left_ = -1; rows_ = 0; joinSpace_ = 0; contIndent_ = -1; geom_.pages++; }
+  // (once a page has an indented line, wrapped lines start there for good: something the
+  // game draws for a moment, a choice's cursor say, does not nudge text already shown)
+  if (contIndent_ < 0 && seenIndent != 1000) contIndent_ = seenIndent;
+  contIndent = contIndent_ >= 0 ? contIndent_ : 8;
   if (left_ < 0) left_ = std::max(8, std::min(extra + gameL_, topW - 8 - shape_.w * 8));
   const int roomCols = std::max(shape_.w, std::min(maxCols, (topW - 8 - left_) / 8));
   const int maxW = roomCols * 8 - 16;
@@ -225,9 +274,14 @@ void WideBox::draw(uint32_t* top, uint8_t* fixed, int topW, int extra) const {
     const Word& w = words[i];
     int width = w.c1 - w.c0 + 1;
     bool newLine = w.line != prevLine;
-    if (out.empty() || (newLine && w.starts)) { out.push_back({}); x = w.starts ? w.c0 : contIndent; }
+    // (the top line keeps its own place: when the game erases a message's bullet just before
+    // it moves on, the rest of that line must not jump to where continuation lines start)
+    if (out.empty() || (newLine && w.starts)) { out.push_back({}); x = w.c0; }
     else {
-      int gap = newLine ? space : w.gap;
+      if (newLine && !joinSpace_) joinSpace_ = space;
+      // (a line's first word, if the game has begun erasing it, sits where its whole was)
+      const int lead = all[w.line]->lead;
+      int gap = newLine ? joinSpace_ + (lead >= 0 && lead < w.c0 ? w.c0 - lead : 0) : w.gap;
       if (x + gap + width > maxW) { out.push_back({}); x = contIndent; }
       else x += gap;
     }
@@ -247,6 +301,15 @@ void WideBox::draw(uint32_t* top, uint8_t* fixed, int topW, int extra) const {
   rows = rows_;
   boxL = left_;
   geom_.left = left_; geom_.cols = cols; geom_.rows = rows; geom_.top = topY_; geom_.used = std::max(0, (int)out.size() - first);
+  geom_.words.clear();
+  for (int li = first; li < (int)out.size(); li++)
+    for (const Placed& pl : out[li])
+      geom_.words.push_back({words[pl.word].line, words[pl.word].c0, li - first, pl.x});   // (counting kept lines: steady through a scroll)
+  placed_.clear();
+  placedHist_ = hist_.size();
+  for (int li = first; li < (int)out.size(); li++)
+    for (const Placed& pl : out[li]) placed_.push_back({words[pl.word].line, words[pl.word].c0, words[pl.word].c1, li - first, pl.x});
+  }
   // The frame, as the game draws its windows, then the blank inside.
   for (int cy = 0; cy < rows; cy++)
     for (int cx = 0; cx < cols; cx++) {
@@ -258,14 +321,12 @@ void WideBox::draw(uint32_t* top, uint8_t* fixed, int topW, int extra) const {
     }
   for (const auto& pr : prompt_) cell(cols - 1 - pr.first, rows - 1, pr.second.data(), false, false);
 
-  for (int li = first; li < (int)out.size(); li++) {
-    int y0 = topY_ + 8 + 16 * (li - first);
-    for (const Placed& pl : out[li]) {
-      const Word& w = words[pl.word];
-      const Glyphs& g = *all[w.line];
-      for (int yy = 0; yy < 16; yy++)
-        for (int xx = w.c0; xx <= w.c1; xx++) put(boxL + 8 + pl.x + (xx - w.c0), y0 + yy, g.px[yy * g.w + xx]);
-    }
+  for (const auto& pl : placed_) {   // (while the game wipes its window, what it took is blank here too)
+    if (pl[0] >= (int)all.size()) continue;
+    const Glyphs& g = *all[pl[0]];
+    int y0 = topY_ + 8 + 16 * pl[3];
+    for (int yy = 0; yy < 16; yy++)
+      for (int xx = pl[1]; xx <= pl[2] && xx < g.w; xx++) put(boxL + 8 + pl[4] + (xx - pl[1]), y0 + yy, g.px[yy * g.w + xx]);
   }
 }
 

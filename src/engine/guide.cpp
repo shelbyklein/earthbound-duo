@@ -485,7 +485,7 @@ std::pair<int, int> Guide::progress(const Objective& o, const GameData& g, const
 bool Guide::holds(const Cond& c, const GameData& g, const Tracker& t) const {
   if (c.kind == "start") return true;
   if (c.kind == "flags" || c.kind == "photos" || c.kind == "items" || c.kind == "compendium") { auto p = count(c, g, t); return p.second > 0 && p.first >= p.second; }
-  if (c.kind == "after") return t.done.count(c.arg) > 0;
+  if (c.kind == "after") return t.done.count(c.arg) || t.unticked.count(c.arg);   // (unticked: done in the game)
   if (c.kind == "text") return t.heard.count(c.arg) > 0;
   if (c.kind == "item") { int id = g.findItem(c.arg); return id > 0 && t.itemsHeld[id]; }
   if (c.kind == "party") { int id = std::atoi(c.arg.c_str()); return id > 0 && id < 8 && t.membersJoined[id]; }
@@ -508,8 +508,76 @@ bool Guide::holds(const Cond& c, const GameData& g, const Tracker& t) const {
   return false;
 }
 
+bool Guide::unlockHolds(const Objective& o, const GameData& g, const Tracker& t) const {
+  for (auto& c : o.unlock) if (holds(c, g, t)) return true;
+  // finishing a mission proves it was given, even if its trigger was missed
+  for (auto& c : o.done)
+    if ((c.kind == "text" || c.kind == "item" || c.kind == "party" || c.kind == "beat" || c.kind == "met") && holds(c, g, t)) return true;
+  return false;
+}
+
+bool Guide::finishHolds(const Objective& o, const GameData& g, const Tracker& t) const {
+  for (auto& c : o.done) if (holds(c, g, t)) return true;
+  if (!o.step() && !o.side && o.done.empty()) {   // a main mission made of steps: all of them done
+    auto st = steps(o.id);
+    if (!st.empty()) {
+      bool all = true;
+      for (auto* s : st) all = all && t.done.count(s->id);
+      if (all) return true;
+    }
+  }
+  // a step of a mission the game finished is behind you too (not one ticked by hand: its
+  // card shows the steps ticked, and unticking it must not find them all closed)
+  return o.step() && t.done.count(o.parent) && !t.ticked.count(o.parent);
+}
+
+void Guide::setTicked(const Objective& o, bool on, const GameData& g, Tracker& t) const {
+  t.dirty = true;
+  if (on) {
+    t.done.insert(o.id);
+    t.ticked.insert(o.id);
+    t.unticked.erase(o.id);
+    return;
+  }
+  t.done.erase(o.id);
+  t.ticked.erase(o.id);
+  // Its steps that only closed because the mission did (the game has not done them)
+  for (auto* s : steps(o.id)) {
+    if (!t.done.count(s->id) || t.ticked.count(s->id)) continue;
+    bool own = false;
+    for (auto& c : s->done) own = own || holds(c, g, t);
+    if (!own) t.done.erase(s->id);
+  }
+  // If the game itself has finished it, what came after it stays: the player only wants
+  // this one shown as open. Otherwise it was a tick by hand (perhaps a slip), and the
+  // missions and steps that opened only through it (after:/open:) close again, in a
+  // chain, while nothing the game knows opens them and they are not done.
+  if (finishHolds(o, g, t)) { t.unticked.insert(o.id); return; }   // kept open by evaluate()
+  for (bool again = true; again;) {
+    again = false;
+    for (auto& ch : ch_)
+      for (auto& p : ch.objs) {
+        if (!t.unlocked.count(p.id) || t.done.count(p.id)) continue;
+        bool chained = false;
+        for (auto& c : p.unlock) chained = chained || c.kind == "after" || c.kind == "open";
+        if (!chained || unlockHolds(p, g, t)) continue;
+        t.unlocked.erase(p.id);
+        again = true;
+      }
+  }
+}
+
 std::vector<GuideEvent> Guide::evaluate(const GameData& g, Tracker& t) const {
   std::vector<GuideEvent> ev;
+  // A melody in the Sound Stone: the game sets a flag as it prints "recorded the melody
+  // of ..." (its text scripts, 04 xx xx right after). Count the flag as that text, so a
+  // save the companion did not watch (imported) shows its melodies and missions.
+  static const struct { int flag; const char* text; } kMelody[] = {
+      {0xb6, "the Giant Step"}, {0xb7, "the Lilliput Steps"}, {0xb8, "the Rainy Circle"}, {0xb9, "the Milky Well"},
+      {0xba, "Magnet Hill"}, {0xbb, "the Pink Cloud"}, {0xbc, "Lumine Hall"}, {0xbd, "the Fire Spring"}};
+  for (auto& m : kMelody)
+    if (g.eventFlag(m.flag) && t.heard.insert(norm(std::string("recorded the melody of ") + m.text)).second) t.dirty = true;
+  if (t.catchUp) catchUp(g, t);
   // Repeat so chains (done -> after: -> unlock) settle in one call.
   for (int pass = 0; pass < 8; pass++) {
     bool changed = false;
@@ -517,12 +585,7 @@ std::vector<GuideEvent> Guide::evaluate(const GameData& g, Tracker& t) const {
       for (size_t oi = 0; oi < ch_[ci].objs.size(); oi++) {
         const Objective& o = ch_[ci].objs[oi];
         if (!t.unlocked.count(o.id)) {
-          bool any = false;
-          for (auto& c : o.unlock) any = any || holds(c, g, t);
-          // finishing a mission proves it was given, even if its trigger was missed
-          for (auto& c : o.done)
-            any = any || ((c.kind == "text" || c.kind == "item" || c.kind == "party" || c.kind == "beat" || c.kind == "met") && holds(c, g, t));
-          if (!any) continue;
+          if (!unlockHolds(o, g, t)) continue;
           t.unlocked.insert(o.id);
           ev.push_back({GuideEvent::Unlocked, &o});
           changed = true;
@@ -533,30 +596,56 @@ std::vector<GuideEvent> Guide::evaluate(const GameData& g, Tracker& t) const {
             for (size_t cj = 0; cj <= ci; cj++)
               for (size_t oj = 0; oj < ch_[cj].objs.size() && (cj < ci || oj < oi); oj++) {
                 const Objective& p = ch_[cj].objs[oj];
-                if (p.side || p.step() || !p.done.empty() || !t.unlocked.count(p.id)) continue;
+                if (p.side || p.step() || !p.done.empty() || !t.unlocked.count(p.id) || t.unticked.count(p.id)) continue;
                 if (!steps(p.id).empty() && cj == ci) continue;
                 if (t.done.insert(p.id).second) ev.push_back({GuideEvent::Completed, &p});
               }
         }
         if (t.unlocked.count(o.id) && !t.done.count(o.id)) {
-          bool fin = false;
-          for (auto& c : o.done) fin = fin || holds(c, g, t);
-          if (!o.step() && !o.side && o.done.empty()) {   // a main mission made of steps: all of them done
-            auto st = steps(o.id);
-            if (!st.empty()) {
-              fin = true;
-              for (auto* s : st) fin = fin && t.done.count(s->id);
-            }
+          bool fin = finishHolds(o, g, t);
+          // Unticked by hand: kept open while the game says it is done; once it no longer
+          // does, the mark goes and the mission closes the usual way again later.
+          if (t.unticked.count(o.id)) {
+            if (fin) continue;
+            t.unticked.erase(o.id);
+            t.dirty = true;
           }
-          // a step of a finished mission is behind you too
-          if (o.step() && t.done.count(o.parent)) fin = true;
           if (fin) { t.done.insert(o.id); ev.push_back({GuideEvent::Completed, &o}); changed = true; }
         }
       }
     if (!changed) break;
   }
   if (!ev.empty()) t.dirty = true;
+  if (t.catchUp) { catchUp(g, t); ev.clear(); }   // (no pop-ups for a whole story at once)
   return ev;
+}
+
+void Guide::catchUp(const GameData& g, Tracker& t) const {
+  // What is done proves what it needed: a mission opened after another (after:, steps in
+  // order too) means that one was finished, and opened (open:) means given. Closing a
+  // "beat" step this way counts the boss as beaten. Ticks by hand prove nothing.
+  for (bool again = true; again;) {
+    again = false;
+    for (auto& ch : ch_)
+      for (auto& o : ch.objs) {
+        if (!t.done.count(o.id) || t.ticked.count(o.id)) continue;
+        for (auto& c : o.unlock) {
+          if (c.kind != "after" && c.kind != "open") continue;
+          if (t.unlocked.insert(c.arg).second) again = true;
+          if (c.kind == "after" && !t.unticked.count(c.arg) && t.done.insert(c.arg).second) {
+            again = true;
+            for (auto& ch2 : ch_)
+              for (auto& p : ch2.objs)
+                if (p.id == c.arg)
+                  for (auto& d : p.done)
+                    if (d.kind == "beat")
+                      for (int i = 1; i < kNumEnemies; i++)
+                        if (g.enemyName(i) == d.arg) { t.enemiesSeen.set(i); break; }
+          }
+        }
+      }
+  }
+  t.dirty = true;
 }
 
 bool Guide::chapterVisible(int i, const Tracker& t) const {

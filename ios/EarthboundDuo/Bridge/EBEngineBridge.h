@@ -93,6 +93,7 @@ typedef void (^EBBottomFrameBlock)(const uint32_t *pixels,
 @property (nonatomic, readonly) EBBottomScreenKind currentBottomScreen;
 @property (nonatomic, readonly) BOOL isFieldIdle;
 @property (nonatomic, readonly) BOOL isAutoRun;
+@property (nonatomic, readonly) BOOL isFastForward;
 @property (nonatomic, readonly) BOOL hasWalkTarget;
 @property (nonatomic, readonly) CGFloat walkTargetNormX;
 @property (nonatomic, readonly) CGFloat walkTargetNormY;
@@ -110,6 +111,8 @@ typedef void (^EBBottomFrameBlock)(const uint32_t *pixels,
 
 - (void)setButton:(EBButton)button pressed:(BOOL)pressed;
 - (void)releaseAllButtons;
+- (void)toggleFastForward;
+- (void)setFastForwardToggle:(BOOL)enabled;
 - (void)sendTouchX:(NSInteger)x y:(NSInteger)y action:(EBTouchAction)action;
 - (void)sendUIAction:(EBUIAction)action NS_SWIFT_NAME(sendUIAction(_:));
 
@@ -123,6 +126,9 @@ typedef void (^EBBottomFrameBlock)(const uint32_t *pixels,
 - (void)setTopExtraColumns:(NSInteger)extraColumns;
 - (void)setCompanionVisible:(BOOL)visible;
 - (void)setDebugTools:(BOOL)enabled;
+
+/// Returns raw EarthBound ROM 1bpp font data (96 width bytes + 96*32 glyph bytes) once a ROM is loaded.
+- (nullable NSData *)copyROMFontData;
 
 /// Lock-free real-time audio pull (called on AVAudioSourceNode render thread).
 - (NSInteger)pullAudioFrames:(NSInteger)frameCount

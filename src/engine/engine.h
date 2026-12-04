@@ -42,6 +42,8 @@ class Engine {
   const Patches& patches() const { return patches_; }
   std::vector<uint8_t> rawText_;
   bool fieldIdleNow() const { return fieldIdle(); }   // tests: free on the field, nothing on screen
+  std::string goodsDebug() const;
+  std::string mapDebug() const;   // tests: why the explored map is or is not recording   // tests: where a Use / Give / Drop has got to
   bool bannerSeen() const { return bannerPrev_; }   // tests: the big-letter banner is up   // tests: the last codes the game's text printer drew
   int topW() const { return topW_; }
   int topH() const { return 224; }
@@ -57,9 +59,12 @@ class Engine {
   int topShiftY4() const { return shiftY4_; }
   const uint8_t* topFixed() const { return topFixed_.data(); }
   void setSmoothScroll(bool on) { smoothScroll_ = on; }
-  // R1 held (modern controls): the frontend runs extra game frames per refresh.
+  // R1 held (modern controls) or touch FF toggle: the frontend runs extra game frames per refresh.
   // also while Equip / bicycle automation runs: its menus are hidden, so finish it fast
-  bool fastForward() const { return fastForward_ || !equipSteps_.empty(); }
+  bool fastForward() const { return fastForward_ || fastForwardToggle_ || !equipSteps_.empty(); }
+  bool fastForwardToggled() const { return fastForwardToggle_; }
+  void setFastForwardToggle(bool on) { fastForwardToggle_ = on; }
+  bool toggleFastForward() { fastForwardToggle_ = !fastForwardToggle_; return fastForwardToggle_; }
   bool autoRun() const { return autoRun_; }
   // When false (single-screen closed landscape), keep the native SNES battle HUD and shop hints visible on the main screen.
   void setCompanionVisible(bool visible) { companionVisible_ = visible; }
@@ -69,9 +74,9 @@ class Engine {
   int bottomW() const { return canvas_.w(); }
   int bottomH() const { return canvas_.h(); }
   void setBottomSize(int w, int h) {
-    if (w < 360) w = 360;
+    if (w < 340) w = 340;
     if (w > 860) w = 860;
-    if (h < 320) h = 320;
+    if (h < 268) h = 268;
     if (h > 620) h = 620;
     if (canvas_.w() != w || canvas_.h() != h) canvas_ = Canvas(w, h);
   }
@@ -201,6 +206,7 @@ class Engine {
   bool kbSigValid_ = false;
   int lastCapX_ = -9999, lastCapY_ = -9999;
   uint64_t lastCapFrame_ = 0;
+  int capN_ = 0, capBlack_ = -1;   // tests: captures taken, and the last one's share of black (%)
   int capFade_ = 0;                  // the fade reading at the last map capture check
   uint32_t palHash_ = 0;             // the map palette last checked for a day/night pair
   int palFlag_ = 0;                  // its event flag (0: none)
@@ -226,7 +232,7 @@ class Engine {
   bool powerOff_ = false;      // the game is waiting for the power to be switched off
   bool powerOffSaved_ = false; // ...and it said so right after a save
   int haltFrames_ = 0;
-  bool running_ = false, runSet_ = false, autoRun_ = false, fastForward_ = false;
+  bool running_ = false, runSet_ = false, autoRun_ = false, fastForward_ = false, fastForwardToggle_ = false;
   void startBicycle();         // Y: get on / off the bicycle through the game's Goods menu
   std::string setPath_;
   int topW_ = 400;
@@ -251,7 +257,12 @@ class Engine {
   uint32_t photoMask_ = 0;
   uint64_t photoCueAt_ = 0;
   std::vector<uint32_t> photoCand_;
-  bool equipNoClose_ = false;   // menu automation that ends by itself (Teleport): no backing out
+  bool equipNoClose_ = false;
+  // Goods (Use / Give / Drop): the item's place in the game's list, who to pick when the
+  // game asks "Whom?" / "Who?", and afterwards: the game's message is left for the player
+  // to read, and the menus it returns to are closed once it is done.
+  int goodsIndex_ = -1, goodsPick_ = -1, goodsAfter_ = 0;
+  int goodsPickWait_ = 0, goodsQueued_ = 0;   // menu automation that ends by itself (Teleport): no backing out
   bool tempBeta_ = false;   // cheat: Teleport beta lent for one Travel
   uint64_t betaAt_ = 0;
   int betaFromX_ = 0, betaFromY_ = 0;

@@ -108,6 +108,8 @@ struct ScreenMetalView: UIViewRepresentable {
         private var texHeight = 0
         private var requestedBottomW = 0
         private var requestedBottomH = 0
+        private var lastBottomSize: CGSize = .zero
+        private var lastKeyboardMode = false
         private var lastUploadedGen: UInt64 = 0
 
         private var currentShift = SIMD2<Int32>(0, 0)
@@ -235,23 +237,28 @@ struct ScreenMetalView: UIViewRepresentable {
         }
 
         /// Resizes the bottom companion Canvas to match the exact aspect ratio of its view container
-        /// so pixels stay 100% square with zero black pillars and zero stretching.
+        /// at a chunky native pixel scale (zero black pillars, zero stretching).
         func handleBottomResize(_ size: CGSize) {
             guard kind == .bottom, size.width >= 80, size.height >= 80 else { return }
+            lastBottomSize = size
+            let isKeyboard = (bridge.currentBottomScreen == .keyboard)
+            lastKeyboardMode = isKeyboard
             let aspect = size.width / size.height
-            let baseAspect: CGFloat = 412.0 / 360.0
+            let baseW: CGFloat = isKeyboard ? 412.0 : 356.0
+            let baseH: CGFloat = isKeyboard ? 356.0 : 272.0
+            let baseAspect: CGFloat = baseW / baseH
             let rawW: Int
             let rawH: Int
             if aspect >= baseAspect {
-                rawH = 360
-                rawW = Int((360.0 * aspect).rounded())
+                rawH = Int(baseH)
+                rawW = Int((baseH * aspect).rounded())
             } else {
-                rawW = 412
-                rawH = Int((412.0 / aspect).rounded())
+                rawW = Int(baseW)
+                rawH = Int((baseW / aspect).rounded())
             }
             // Round to even pixel dimensions and clamp within safe engine bounds.
-            let targetW = max(360, min(860, (rawW / 2) * 2))
-            let targetH = max(320, min(600, (rawH / 2) * 2))
+            let targetW = max(340, min(860, (rawW / 2) * 2))
+            let targetH = max(268, min(600, (rawH / 2) * 2))
             if targetW != requestedBottomW || targetH != requestedBottomH {
                 requestedBottomW = targetW
                 requestedBottomH = targetH
@@ -302,6 +309,9 @@ struct ScreenMetalView: UIViewRepresentable {
                     }
                 }
             case .bottom:
+                if lastBottomSize.width >= 80, (bridge.currentBottomScreen == .keyboard) != lastKeyboardMode {
+                    handleBottomResize(lastBottomSize)
+                }
                 let gen = bridge.bottomGeneration
                 if gen != lastUploadedGen {
                     bridge.withBottomFrame { [weak self] px, w, h, ox, oy, dimmed, frameGen in
