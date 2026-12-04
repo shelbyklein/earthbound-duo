@@ -1,21 +1,16 @@
-# Earthbound DS
+# EarthBound Duo
 
-A dual-screen way to play EarthBound (USA) on the AYN Thor: the game on the top
-screen in widescreen, and a touch companion on the bottom screen that helps a
-first-time player find their way without spoiling the story.
+A native **iOS / iPhone Duo** dual-screen port of [dylosama/EarthboundDS](https://github.com/dylosama/EarthboundDS) (up to upstream `v0.1.8`) for playing **EarthBound (USA)** with the game on one screen and a live DS-style touch companion on the other — built with native SwiftUI, Metal, `AVAudioEngine`, `CoreHaptics`, and `UIHingeInteraction`.
 
-**No game content is included.** You supply your own legally dumped ROM. Names,
-fonts, sprites, maps and text are read from it at runtime, and every change to the
-game is a patch applied in memory only.
+Works natively on **iPhone Duo** (unfolded portrait, clamshell, book-mode landscape, and closed cover screen) as well as standard iPhones and iPads.
 
-Status: **beta 0.1**.
+**No game content is included.** You supply your own legally dumped ROM via the iOS Files picker. Names, fonts, sprites, maps, and text are read from it at runtime, and every change to the game is a patch applied in memory only.
 
-[<img src="https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/badge_obtainium.png"
-      alt="Get it on Obtainium" height="54">](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/dylosama/EarthboundDS)
+## Install (IPA Sideloading)
 
-Add it to [Obtainium](https://github.com/ImranR98/Obtainium) on the Thor and new
-versions arrive as updates: tap the badge there, or add
-`https://github.com/dylosama/EarthboundDS` in Obtainium by hand.
+Download the latest unsigned `.ipa` from the [Releases page](https://github.com/shelbyklein/earthbound-duo/releases) and sideload it onto your iPhone Duo / iPhone / iPad with **AltStore**, **SideStore**, **Sideloadly**, **LiveContainer**, or **TrollStore**.
+
+On first launch, tap **Choose EarthBound ROM** to pick your `.sfc` or `.smc` file from Files (or drop it into the **EarthBound Duo** folder in the Files app).
 
 ## Which ROM?
 
@@ -28,149 +23,73 @@ Only one exact ROM works: **EarthBound (USA)** for the SNES, unmodified.
 | MD5 | `a864b2e5c141d2dec1c4cbed75a42a85` |
 | SHA-1 | `d67a8ef36ef616bc39306aa1b486e1bd3047815a` |
 
-A ROM with a 512-byte copier header (3,146,240 bytes) works too; the app skips the
-header. The `.sfc` and `.smc` extensions are both fine.
+A ROM with a 512-byte copier header (3,146,240 bytes) works too; the app skips the header. Both `.sfc` and `.smc` extensions are supported. Mother 2 (JP), PAL/modified copies, and ROM hacks are refused before touching any saves.
 
-These are refused, with a message saying why:
+## iPhone Duo & iOS Features
 
-- **Mother 2 (Japan):** the same game, but its code and text are laid out
-  differently, and every patch and reader here is made for the US release.
-- **European or other copies:** EarthBound had no PAL SNES release; anything sold
-  as one is a modified ROM.
-- **ROM hacks and translations**, including Mother 2 fan translations: they move the
-  code the app patches.
+### Dual-Screen & Adaptive Layouts
+- **Dynamic Full-Half Widescreen (Zero Black Bars, Square Pixels):** When unfolded on iPhone Duo, the SNES PPU dynamically expands its render width (`256×224` up to `448×224`) to match the exact aspect ratio of the top half with 100% square pixels — and the bottom companion canvas dynamically resizes to fill its space edge-to-edge with zero squashing or stretching.
+- **Framed Inner Hinge Seam:** Continuous rounded inner corners with a black center fold channel mirroring the iPhone Duo's outer hardware curves.
+- **One-Tap Screen Swap (`⇅`):** Flip **Game on Bottom** (right above your thumb controls) or **Game on Top** anytime from the utility bar or `•••` menu.
+- **Smart Closed-Landscape Mode:** Folding closed and rotating sideways switches to a full-width, zero-overlap game view with a slim bottom rail and hold-anywhere floating joystick — and automatically restores EarthBound's native on-screen SNES battle command HUD and rolling HP/PP boxes so you can fight without opening the companion drawer.
 
-The checksums above are of the ROM without a header. The app checks the ROM before
-anything is loaded, so a wrong file never touches your saves.
+### Metal CRT Shaders & Rendering
+- **Live CRT Presets (`•••` → CRT Filter):** **Off**, **PVM** (sharp broadcast scanlines), **Trinitron** (aperture grille + warm halation), and **Curved TV** (slot-mask + rounded tube bezel corners).
+- **Individual Live Toggles:** Mix and match **Scanlines**, **Phosphor Mask**, **Glow / Bloom**, and **Curvature** in real time. Applied strictly to the game screen so the touch companion stays razor-sharp.
+- **Quarter-Pixel Smooth Scrolling:** Preserves EarthboundDS's smooth sub-pixel camera glide even with CRT shaders enabled, plus OLED 2 px orbit shift and idle dimming.
 
-## What it does
+### Steady-Speed Fast Forward Audio & Text Speed
+- **Normal `1×` Music During Fast Forward:** Toggling **`FF`** speeds gameplay up to `4×` while inversely scaling the SNES SPC700/APU clock to `1/4×`, so EarthBound's soundtrack keeps playing smoothly at normal `1×` pitch and tempo with zero chipmunk speedup or stuttering.
+- **Text Scroll Speed Override (`•••` → Text Scroll Speed):** Switch live between **Game** (your save's setting), **Fast** (native 1 frame/letter + snappy battle waits), and **Instant** (skips the per-letter wait loop while keeping HP/PP rolling and animations intact).
 
-**Top screen**
-- Widescreen 400x224 (16:9): the map loader is patched to fill the wider view.
-- Smooth scrolling: the camera glides between pixels while you walk (the original
-  steps 1 or 2 pixels at a time), and the one-frame scroll hitch when walking right
-  or down is gone. Steady 60 fps, scaled by the GPU.
+### Touch-First RPG Controls & Controllers
+- **Hybrid Mode (Default):**
+  - Pixel-art EarthBound utility bar above the companion (**`Menu`**, **`Run`** toggle, **`Bike`**, **`FF`** toggle, **`⇅`** swap, **`•••`**) rendered with EarthBound's real ROM pixel font.
+  - Seamless bottom thumb deck with a **borderless floating-origin `(0, 0)` pixelated analog stick** (touch anywhere in the bottom-left zone to anchor), **`Back / Run`**, and bezel-rounded **`Talk / OK`**.
+  - **Direct Touch-to-Move on the game screen:** Tap anywhere on the ground/door/NPC to walk straight there via 60 Hz world-coordinate steering, hold-and-lead to follow your finger, or tap Ness/dialogue to Talk/Advance.
+- **4 Control Styles (`•••`):** `Hybrid` · `Touch` (no stick) · `Pad` (classic flanking SNES pad) · `Controller` (gamepad only).
+- **Physical Controllers & Keyboards:** Full `GameController` support (MFi, DualSense, Xbox, Switch Pro, PlayCase — including `L2`/`R2` tab switching, `L3`/`R3` paging, and right-stick scroll) plus hardware keyboard support. Connecting a controller automatically hides on-screen controls so the companion expands to 100%.
 
-**Bottom screen**
-- **Party**: animated sprites (Ness wears his pajamas on the first night), HP/PP,
-  stats, goods, money and the current goal.
-- **Goods**: every member's items with icons, the game's own descriptions, and how
-  each piece of gear compares with what that member wears now.
-- **Map**: an automatically drawn map of everywhere you have been, with your
-  position and where your missions lead. Once Ness knows Teleport, **Travel** picks a
-  town and the game teleports the party there.
-- **Adventure**: spoiler-free main and side missions that follow the story, with
-  "New mission!" pop-ups and optional hints for the tricky ones, and an **album** of
-  the photos taken on your journey.
-- **Stats**: play time, completion, items found and an enemy compendium (tap an
-  enemy you have met for its stats, possible drop and how often you have fought it).
-- **Settings**: smooth scrolling, widescreen, touch battles, touch menus and more; a
-  drawing of the Thor with every control labelled; cheats; RetroAchievements; and
-  **save import** (carry on from a cartridge or emulator: pick its `.srm` battery
-  save and the game restarts at its file select; the save it replaces is kept as a
-  backup).
-
-**Touch everywhere**
-- **Naming**: an EarthBound-styled touch keyboard replaces the game's own; OK keeps
-  the canon name.
-- **Battles**: enemies, rolling HP/PP for the party and big command buttons; the
-  game's command window is hidden on the top screen while the bottom one shows it.
-- **Menus**: every game menu (Goods, Equip, Who?, shops, battle Goods/PSI...) appears
-  as buttons in the game's own layout. A tap moves the game's cursor there and
-  confirms, so the game itself does everything as usual.
-- **Continue where you left off**: if the app is closed mid-game, the title screen
-  offers to resume from that exact moment.
+### Dual-Screen Companion (`src/engine`)
+- **Party:** Animated sprites (including Ness's pajamas), centered battle/party HP & PP odometers, and a 2/3 stats+goods + 1/3 whole-party split (`Wallet`, `ATM`, `Now`).
+- **Goods & Battle Goods:** Chunky **4-column grids** with `2×` (`32×32`) pixel-art item icons, live equipment comparisons, and direct **Use / Give / Drop** actions.
+- **Map & Travel:** Live auto-drawn world & indoor maps with animated unexplored purple fog, mission markers, and one-tap Teleport Travel once learned.
+- **Adventure & Photo Album:** Spoiler-free main and side missions, optional hints, and a full photo album of Fuzzy Pickles shots.
+- **Stats & Compendium:** Play time odometer, completion bars, and a **two-column** scrollable Items & Enemies/Bosses compendium with full-height detail dossiers.
+- **Touch Battles, Menus & Keyboard:** Full touch battles (with tap-anywhere victory advance), touch menus, touch naming keyboard, `.srm` battery save import, CoreHaptics for all 9 game haptic events, and optional **RetroAchievements** sign-in.
 
 ## RetroAchievements
 
-Optional. Sign in under Settings > Achievements with your
-[retroachievements.org](https://retroachievements.org) account to earn the EarthBound set
-in **softcore** mode (save states, cheats and this app's game changes rule out hardcore).
-Unlocks pop up at the top right of the top screen, and the Achievements page lists every
-achievement with its badge, newest unlocks first.
+Optional. Sign in under `Settings > Achievements` with your [retroachievements.org](https://retroachievements.org) account to earn the EarthBound set in **softcore** mode. Your password is sent once to sign in and never stored; only the login token is kept locally. Without signing in, the app makes zero network requests.
 
-- Your password is sent to the site once, to sign in, and never stored. Only the login
-  token the site returns is kept, in the app's own storage; Sign out deletes it.
-- This is the only thing the app uses the internet for. Without signing in it makes no
-  network requests.
-- Achievements need the original EarthBound (USA) ROM; the site identifies the game by
-  the ROM's hash.
+## Building from Source
 
-## Controls
+Requires Xcode and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
 
-Modern controls (default; switch off in Settings for the original layout):
+```bash
+cd ios
+xcodegen generate
+open EarthboundDuo.xcodeproj
+```
 
-| Button | Game |
-|---|---|
-| D-pad / left stick | Move, move cursors |
-| A | Talk, check, read signs on the field; confirm in menus |
-| B | Cancel, back; hold on the field to run |
-| Start | Open / close the menu |
-| Y | Get on / off the bicycle (Ness alone, as in the game) |
-| X | Map tab on the bottom screen |
-| L1 | Auto-run on / off |
-| R1 (hold) | Fast-forward |
-| Select | Party HP and money |
+Or build an unsigned sideloadable `.ipa` directly from the command line:
 
-Running uses the game's own faster walk (the Skip Sandwich's), so collisions and
-everything else behave as in the original.
+```bash
+ios/tools/build-ipa.sh
+```
 
-| Button | Companion |
-|---|---|
-| L2 / R2 | Previous / next tab |
-| Right stick | Scroll |
-| L3 / R3 | Previous / next member, chapter, page; map zoom |
-| Back | Press twice to quit |
-## Safe on your device
+See [ios/README.md](ios/README.md) for simulator, device deploy, and TestFlight scripts. Android (`android/`) and Desktop SDL2 (`CMakeLists.txt`) targets from upstream remain intact as well.
 
-Earthbound DS is an ordinary Android app. It runs in its own sandbox like any app from a
-store and does not need root, an unlocked bootloader or any system changes.
+## Repository Layout
 
-- **Permissions:** vibration (haptics) and internet (only for the optional
-  RetroAchievements sign-in). No storage, location, camera, microphone or contacts access;
-  files you import are picked through Android's own file picker.
-- **No system tweaks:** it never changes CPU or GPU clocks, fan curves, the Thor's
-  performance mode or any system setting. The emulator uses about two-thirds of one CPU
-  core in play, and nothing at all in the background.
-- **Screen care:** both OLED pictures shift by up to two pixels, a step every 3 minutes;
-  they dim after 5 minutes without input on a still picture and let the device sleep after
-  15 (10 and 30 minutes regardless of motion), so a paused game does not burn in.
-- **Your saves:** the game's battery save is written the way the cartridge writes it, and
-  importing a save keeps the one it replaces as a backup.
+- `ios/`: Native SwiftUI + Metal + Objective-C++ iPhone Duo / iOS app (`EarthboundDuo`) and build scripts
+- `src/engine/`: Shared C++17 engine, runtime patches, companion UI, guide, tracker, and world map
+- `third_party/lakesnes/`: LakeSnes SNES core with widescreen rendering, smooth scroll, and inverse APU clock scaling
+- `third_party/rcheevos/`: RetroAchievements C client
+- `android/` & `tools/`: Upstream Android (AYN Thor) shell and headless test tools
 
-The app has been tested at length on the AYN Thor. Like all free software, it is provided
-"as is", without warranty (see the [licence](LICENSE)). It cannot damage working hardware
-on its own; problems such as overheating, battery wear or screen burn-in come from the
-device, its settings or how it is used, not from an app running within Android's limits.
+## Credits & License
 
-## Building
+Upstream EarthboundDS engine, companion UI, and AYN Thor app by [dylosama/EarthboundDS](https://github.com/dylosama/EarthboundDS) (MIT). Native iOS / iPhone Duo port, Metal CRT shaders, touch-first controls, and Duo layouts by Shelby Klein under the same [MIT License](LICENSE). Third-party notices are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-Android (the AYN Thor runs it on its top display and drives the lower display with
-the companion):
-
-    cd android
-    echo "sdk.dir=/path/to/android-sdk" > local.properties
-    gradle assembleDebug
-
-Needs NDK 26.3.11579264 and CMake 3.22.1 from the Android SDK. On first start the
-app asks for your ROM.
-
-Desktop (SDL2 window for the game and companion; the headless test tool needs
-nothing extra):
-
-    cmake -S . -B build -G Ninja && ninja -C build
-    ./build/ebthor path/to/rom.sfc
-
-## Layout
-
-- `third_party/lakesnes`: the SNES core, with additions for wide rendering,
-  sub-pixel scrolling and a faster line renderer
-- `src/engine`: engine, runtime patches, companion UI, guide, tracker, world map
-- `android/`: the app; `tools/`: headless runner and tracer used for testing
-
-## Credits and licences
-
-Made with Claude, prompted by dylosama. The Earthbound DS code is released under the
-[MIT licence](LICENSE); it covers this project's code only, not the game. Third-party code and its licences are listed
-in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). EarthBound is a trademark of its
-owners; this project is not affiliated with or endorsed by them.
+EarthBound is a trademark of its respective owners; this project is not affiliated with or endorsed by them.
