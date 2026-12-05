@@ -90,11 +90,13 @@ void BottomUI::drawAmbient(Canvas& c) {
   if (!credits_) return;
   int lum = (int)((ambient_ >> 16) & 0xff) * 3 + (int)((ambient_ >> 8) & 0xff) * 6 + (int)(ambient_ & 0xff);
   uint32_t fg = lum < 1280 ? 0x9a98b0 : 0x3a3850;
+  const int footerTop = c.h() - 50;
   if (resume_) {   // the app was closed mid-game: offer to pick up right there
     // in the pop-ups' style (see drawToast): accent edge and bar, heading top left, a tap
     // hint top right, the text under it
     const uint32_t acc = 0xf8cf4a;
-    int w = c.w() - 16, x = 8, h = 26 + 13 + 6, y = 132;
+    int w = std::min(c.w() - 16, 460), x = (c.w() - w) / 2, h = 26 + 13 + 6;
+    int y = std::max(12, (footerTop - h) / 2);
     c.panel(x, y, w, h, 0x15122a, acc);
     c.fill(x + 3, y + 3, 4, h - 6, acc);
     c.text(x + 12, y + 4, "Continue where you left off", acc);
@@ -103,7 +105,11 @@ void BottomUI::drawAmbient(Canvas& c) {
     c.text(x + 12, y + 20, "Back to the moment you closed the game.", col::text);
     hit(x, y, w, h, HStateLoad, kResumeSlot);
   }
-  if (!resume_) drawImport(c, (c.w() - 300) / 2, 222, 300, fg);   // a save from another playthrough
+  if (!resume_) {
+    int iw = std::min(c.w() - 32, 300);
+    int iy = std::max(16, (footerTop - 34) / 2);
+    drawImport(c, (c.w() - iw) / 2, iy, iw, fg);   // a save from another playthrough
+  }
   std::string a = "Made with Claude", b = "Prompted by dylosama";
   c.text((c.w() - c.textWidth(a)) / 2, c.h() - 44, a, fg);
   c.text((c.w() - c.textWidth(b)) / 2, c.h() - 28, b, fg);
@@ -1462,6 +1468,8 @@ void BottomUI::drawMenuItems(Canvas& c, const MenuView& m, int x0, int y0, int w
   int bw = (w - (cols - 1) * 4) / cols;
   int bh = std::min(46, (h - (rows - 1) * 4) / rows);
   if (bh < 18) bh = 18;
+  int totalH = rows * bh + (rows - 1) * 4;
+  int yStart = y0 + std::max(0, (h - totalH) / 2);
   // One text size for the whole menu: large only when every label fits large.
   bool menuBig = bh >= 34;
   for (const auto& it : m.items) {
@@ -1474,7 +1482,7 @@ void BottomUI::drawMenuItems(Canvas& c, const MenuView& m, int x0, int y0, int w
     const auto& it = m.items[i];
     int cx = (int)(std::find(xs.begin(), xs.end(), it.x) - xs.begin());
     int ry = (int)(std::find(ys.begin(), ys.end(), it.y) - ys.begin());
-    int x = x0 + cx * (bw + 4), y = y0 + ry * (bh + 4);
+    int x = x0 + cx * (bw + 4), y = yStart + ry * (bh + 4);
     if (y + bh > y0 + h + 2) continue;
     bool cur = enabled && i == m.cur;
     bool pressed = pressedTimer_ > 0 && pressedKey_ == 4000 + it.slot;
