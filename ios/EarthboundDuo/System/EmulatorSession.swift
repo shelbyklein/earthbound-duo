@@ -324,16 +324,30 @@ final class EmulatorSession {
             return
         }
 
-        // Also check if the user copied a .sfc / .smc ROM into the app's Files folder.
+        // Also check if the user copied a .sfc / .smc / .zip ROM into the app's Files folder.
         if let items = try? FileManager.default.contentsOfDirectory(at: documentsDir, includingPropertiesForKeys: nil) {
             if let candidate = items.first(where: {
                 let ext = $0.pathExtension.lowercased()
-                return ext == "sfc" || ext == "smc"
+                return ext == "sfc" || ext == "smc" || ext == "zip"
             }) {
-                if startWithROM(at: candidate) {
+                if candidate.pathExtension.lowercased() == "zip" {
+                    if importAndStartROM(from: candidate) {
+                        return
+                    }
+                } else if startWithROM(at: candidate) {
                     return
                 }
             }
+        }
+    }
+
+    /// Handles files opened via "Open in EarthBound Duo" / Share Sheet from Files.app.
+    func handleIncomingURL(_ url: URL) {
+        let ext = url.pathExtension.lowercased()
+        if ext == "srm" {
+            importBatterySave(from: url)
+        } else {
+            importAndStartROM(from: url)
         }
     }
 
@@ -343,14 +357,32 @@ final class EmulatorSession {
         defer { if accessed { pickedURL.stopAccessingSecurityScopedResource() } }
 
         ensureDirectories()
+        let rawData: Data
         do {
-            let data = try Data(contentsOf: pickedURL)
+            rawData = try Data(contentsOf: pickedURL)
+        } catch {
+            romError = "Could not read that file (\(error.localizedDescription))."
+            return false
+        }
+
+        let romData: Data
+        if ZipRomExtractor.isZip(rawData) {
+            guard let extracted = ZipRomExtractor.extractSNESRom(from: rawData) else {
+                romError = "No .sfc or .smc ROM was found inside that ZIP archive."
+                return false
+            }
+            romData = extracted
+        } else {
+            romData = rawData
+        }
+
+        do {
             if isRunning {
                 stopEmulation()
             }
-            try data.write(to: storedRomURL, options: .atomic)
+            try romData.write(to: storedRomURL, options: .atomic)
         } catch {
-            romError = "Could not read that file (\(error.localizedDescription))."
+            romError = "Could not save that ROM (\(error.localizedDescription))."
             return false
         }
 
@@ -400,7 +432,12 @@ final class EmulatorSession {
     }
 
     func handleScenePhase(_ phase: ScenePhase) {
-        guard isRunning else { return }
+        if !isRunning {
+            if phase == .active {
+                attemptAutoStart()
+            }
+            return
+        }
         switch phase {
         case .active:
             setPaused(false)

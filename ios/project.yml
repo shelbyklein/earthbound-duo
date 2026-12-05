@@ -44,6 +44,64 @@ targets:
           - "hash_rom.c"
           - "md5.c"
         compilerFlags: "-O2 -w"
+    info:
+      path: EarthboundDuo/Info.plist
+      properties:
+        CFBundleDisplayName: EarthBound Duo
+        CFBundleName: EarthBound Duo
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIStatusBarHidden: true
+        UIRequiresFullScreen: false
+        ITSAppUsesNonExemptEncryption: false
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: SNES ROM
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - com.shelbyklein.snes-sfc
+              - com.shelbyklein.snes-smc
+          - CFBundleTypeName: SNES Battery Save
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - com.shelbyklein.snes-srm
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: com.shelbyklein.snes-sfc
+            UTTypeDescription: Super Nintendo ROM (SFC)
+            UTTypeConformsTo:
+              - public.data
+              - public.content
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - sfc
+                - SFC
+          - UTTypeIdentifier: com.shelbyklein.snes-smc
+            UTTypeDescription: Super Nintendo ROM (SMC)
+            UTTypeConformsTo:
+              - public.data
+              - public.content
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - smc
+                - SMC
+          - UTTypeIdentifier: com.shelbyklein.snes-srm
+            UTTypeDescription: Super Nintendo Battery Save (SRM)
+            UTTypeConformsTo:
+              - public.data
+              - public.content
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - srm
+                - SRM
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.shelbyklein.earthboundduo
@@ -53,19 +111,10 @@ targets:
         CLANG_CXX_LANGUAGE_STANDARD: c++17
         CLANG_CXX_LIBRARY: libc++
         SWIFT_OBJC_BRIDGING_HEADER: EarthboundDuo/Bridging-Header.h
-        GENERATE_INFOPLIST_FILE: YES
         MARKETING_VERSION: "0.1"
-        CURRENT_PROJECT_VERSION: "31"
+        CURRENT_PROJECT_VERSION: "32"
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        INFOPLIST_KEY_CFBundleDisplayName: EarthBound Duo
-        INFOPLIST_KEY_UILaunchScreen_Generation: YES
-        INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
-        INFOPLIST_KEY_UIStatusBarHidden: YES
-        INFOPLIST_KEY_UIRequiresFullScreen: NO
-        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
-        INFOPLIST_KEY_UIFileSharingEnabled: YES
-        INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace: YES
         HEADER_SEARCH_PATHS:
           - "$(inherited)"
           - "$(PROJECT_DIR)/../third_party/lakesnes"

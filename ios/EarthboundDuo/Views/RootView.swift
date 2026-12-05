@@ -104,30 +104,67 @@ struct RootView: View {
         .onChange(of: scenePhase) { _, phase in
             session.handleScenePhase(phase)
         }
-        .fileImporter(
-            isPresented: $session.presentRomPicker,
-            allowedContentTypes: [.data, .item],
-            allowsMultipleSelection: false
-        ) { result in
-            if case .success(let urls) = result, let url = urls.first {
-                session.importAndStartROM(from: url)
+        .sheet(item: activeSheetBinding) { sheet in
+            switch sheet {
+            case .romPicker:
+                DocumentPickerSheet(
+                    contentTypes: DocumentPickerSheet.romContentTypes,
+                    onPick: { url in
+                        session.presentRomPicker = false
+                        session.importAndStartROM(from: url)
+                    },
+                    onCancel: {
+                        session.presentRomPicker = false
+                    }
+                )
+                .ignoresSafeArea()
+            case .saveImporter:
+                DocumentPickerSheet(
+                    contentTypes: DocumentPickerSheet.saveContentTypes,
+                    onPick: { url in
+                        session.presentSaveImporter = false
+                        session.importBatterySave(from: url)
+                    },
+                    onCancel: {
+                        session.presentSaveImporter = false
+                    }
+                )
+                .ignoresSafeArea()
+            case .raLogin:
+                retroAchievementsSheet
+            case .quickMenu:
+                quickMenuSheet
             }
         }
-        .fileImporter(
-            isPresented: $session.presentSaveImporter,
-            allowedContentTypes: [.data, .item],
-            allowsMultipleSelection: false
-        ) { result in
-            if case .success(let urls) = result, let url = urls.first {
-                session.importBatterySave(from: url)
+    }
+
+    private enum ActiveSheet: Identifiable {
+        case romPicker
+        case saveImporter
+        case raLogin
+        case quickMenu
+
+        var id: Int { hashValue }
+    }
+
+    private var activeSheetBinding: Binding<ActiveSheet?> {
+        Binding(
+            get: {
+                if session.presentRomPicker { return .romPicker }
+                if session.presentSaveImporter { return .saveImporter }
+                if session.presentRALogin { return .raLogin }
+                if session.presentQuickMenu { return .quickMenu }
+                return nil
+            },
+            set: { newValue in
+                if newValue == nil {
+                    session.presentRomPicker = false
+                    session.presentSaveImporter = false
+                    session.presentRALogin = false
+                    session.presentQuickMenu = false
+                }
             }
-        }
-        .sheet(isPresented: $session.presentRALogin) {
-            retroAchievementsSheet
-        }
-        .sheet(isPresented: $session.presentQuickMenu) {
-            quickMenuSheet
-        }
+        )
     }
 
     /// True when the dedicated bottom 1/3 touch control deck should be reserved below the companion.
